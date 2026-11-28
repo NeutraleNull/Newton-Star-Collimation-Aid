@@ -1,0 +1,10 @@
+{
+  "id": "newton-collimation",
+  "name": "Newton Collimation",
+  "description": "Collimate a Newtonian (primary and secondary mirror) from defocused stars, live, with screw turns in degrees. Requires the N.I.N.A. plugin \"Newton-Kollimation\".",
+  "version": "0.1.0",
+  "author": "NeutraleNull",
+  "defaultEnabled": false,
+  "enabled": true,
+  "isPins": false
+}

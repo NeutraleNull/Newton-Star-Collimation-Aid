@@ -1,0 +1,126 @@
+{
+  "title": "Newton-Kollimation",
+  "start": "Start",
+  "stop": "Stopp",
+  "notReachable": "Das N.I.N.A.-Plugin „Newton-Kollimation“ ist nicht erreichbar. Ist es installiert und die HTTP-Schnittstelle aktiv?",
+  "port": "Plugin-Port",
+  "retry": "Verbinden",
+  "error": "Fehler",
+  "focus": "Fokussierer",
+  "fromDonuts": "aus Donutgröße",
+  "mode": "Messung",
+  "modes": {
+    "both": "beide Fokusseiten (am genauesten)",
+    "two": "eine Seite, zwei Abstände",
+    "single": "eine Seite, ein Abstand (Modellreferenz)",
+    "singleCal": "eine Seite, ein Abstand (kalibrierte Schattenreferenz)"
+  },
+  "frames": "Bilder",
+  "turned": "Ich habe gedreht",
+  "otherSide": "Andere Fokusseite",
+  "preview": "Live-Bild mit Donut-Fits",
+  "axisOffset": "Achsversatz (Hauptspiegel)",
+  "tilt": "Bildfeld-Tilt (Fangspiegel)",
+  "residualComa": "Korrektor: Restkoma",
+  "cornerFocus": "Bildfeldwölbung (Ecke)",
+  "under": "unterkorrigiert",
+  "over": "überkorrigiert",
+  "assistant": "Mess-Assistent",
+  "primary": "Hauptspiegel (von hinten)",
+  "primaryHint": "Werte sind summenfrei, der Fokus bleibt.",
+  "secondary": "Fangspiegel (von vorn)",
+  "secondaryHint": "Pro Grad kippt der Fangspiegel ca. 5× stärker als der Hauptspiegel.",
+  "measuring": "Messe …",
+  "clockwise": "↻ rechts",
+  "counterClockwise": "↺ links",
+  "capture": "Aufnahme",
+  "defocus": "Defokus ± mm",
+  "exposure": "Belichtung s",
+  "save": "Speichern",
+  "optics": "Optik",
+  "sources": {
+    "nina": "N.I.N.A.",
+    "camera": "Kameratreiber",
+    "override": "überschrieben",
+    "default": "Standardwert – bitte setzen"
+  },
+  "overrideTitle": "Optik-Werte überschreiben",
+  "overrideHint": "Werte kommen aus N.I.N.A. (Profil, Kameratreiber). 0 = N.I.N.A.-Wert verwenden. Der Korrektor-Faktor rechnet die System-Brennweite des Profils auf den Spiegel zurück.",
+  "focalLength": "Brennweite Spiegel mm",
+  "fRatio": "Öffnungsverhältnis Spiegel",
+  "pixelSize": "Pixelgröße µm",
+  "correctorFactor": "Korrektor-Faktor",
+  "remeasure": "Neu vermessen",
+  "workflow": "Ablauf",
+  "wfAuto": "Automatisch (Vermessen → Justieren)",
+  "wfManual": "Manuell (ich fahre selbst)",
+  "measureProgress": "Fortschritt beim Vermessen",
+  "calibrated": "Schattenreferenz kalibriert",
+  "apply": "Übernehmen",
+  "phase": {
+    "measure": "Phase 1: Vermessen {done}/{total}",
+    "measureSub": "Fokussierer fährt intra/extra – bitte nicht am Teleskop drehen",
+    "adjust": "Phase 2: Justieren",
+    "adjustSub": "Fokussierer bleibt bei {focus} – Schrauben nach Anzeige drehen",
+    "refining": "Teleskop ruhig: andere Fokusseite wird nachgemessen",
+    "manual": "Manuell",
+    "manualSub": "Du fährst den Fokussierer selbst."
+  },
+  "stability": {
+    "stable": "Teleskop ruhig",
+    "disturbed": "Teleskop wackelt – Bild verworfen",
+    "settling": "Teleskop wackelt – warte auf Ruhe ({n}/{m})",
+    "shift": "Sternfeld um {a}″ versetzt",
+    "smear": "Sterne verschmiert",
+    "reset": "Bewegung erkannt – Messung neu gestartet"
+  },
+  "areas": {
+    "Fokus": "Fokus",
+    "Messung": "Messung",
+    "Belichtung": "Belichtung",
+    "Sternfeld": "Sternfeld",
+    "Seeing": "Seeing"
+  },
+  "tips": {
+    "focus": {
+      "inFocus": "Praktisch im Fokus, keine Donuts. Raus- oder reinfahren, etwa auf {target}.",
+      "noDonuts": "Keine auswertbaren Donuts. Defokus prüfen, etwa {target}, und ein Feld mit einzeln stehenden Sternen wählen.",
+      "noStars": "Keine Sterne erkannt. Wolken, Belichtung und Fokus prüfen.",
+      "tooSmall": {
+        "out": "Donuts zu klein (Radius {radius} px): weiter rausfahren (extrafokal), etwa auf {target}.",
+        "in": "Donuts zu klein (Radius {radius} px): weiter reinfahren (intrafokal), etwa auf {target}."
+      },
+      "overlap": {
+        "out": "Viele Donuts überlappen oder sind beschnitten ({loss} %): etwas reinfahren, etwa auf {target}.",
+        "in": "Viele Donuts überlappen oder sind beschnitten ({loss} %): etwas rausfahren, etwa auf {target}."
+      },
+      "ok": "Defokus passt (Donut-Radius {radius} px).",
+      "tooLarge": {
+        "out": "Donuts größer als nötig (Radius {radius} px): etwas reinfahren, etwa {target} reicht und lässt mehr Sterne ohne Überlappung zu.",
+        "in": "Donuts größer als nötig (Radius {radius} px): etwas rausfahren, etwa {target} reicht und lässt mehr Sterne ohne Überlappung zu."
+      }
+    },
+    "meas": {
+      "single": {
+        "sysTol": "Nur eine Fokusseite, ein Abstand: Der Hauptspiegel stützt sich auf die Modellreferenz für den Fangspiegelschatten (systematisch ca. ±{sys} mm bei {tol} mm Toleranz), und der Bildfeld-Tilt (Fangspiegel) ist von einer Seite nur grob bestimmbar. Am besten einmal durch den Fokus auf die andere Seite; alternativ ein zweiter Abstand auf dieser Seite, z. B. {second}.",
+        "sys": "Nur eine Fokusseite, ein Abstand: Der Hauptspiegel stützt sich auf die Modellreferenz für den Fangspiegelschatten (systematisch ca. ±{sys} mm), und der Bildfeld-Tilt (Fangspiegel) ist von einer Seite nur grob bestimmbar. Am besten einmal durch den Fokus auf die andere Seite; alternativ ein zweiter Abstand auf dieser Seite, z. B. {second}.",
+        "plain": "Nur eine Fokusseite, ein Abstand: Der Hauptspiegel stützt sich auf die Modellreferenz für den Fangspiegelschatten, und der Bildfeld-Tilt (Fangspiegel) ist von einer Seite nur grob bestimmbar. Am besten einmal durch den Fokus auf die andere Seite; alternativ ein zweiter Abstand auf dieser Seite, z. B. {second}."
+      },
+      "singleCal": "Eine Fokusseite mit kalibrierter Schattenreferenz: Der Hauptspiegel wird fast so genau gemessen wie mit beiden Seiten. Der Bildfeld-Tilt (Fangspiegel) ist von einer Seite nur grob bestimmbar – den Fangspiegel nach „Neu vermessen“ (beide Seiten) justieren.",
+      "two": "Zwei Abstände auf einer Seite: Hauptspiegel ohne Modellreferenz. Für den Fangspiegel-Tilt bringt die andere Fokusseite noch etwa Faktor 2.",
+      "both": "Beide Fokusseiten im Messfenster: höchste Genauigkeit."
+    },
+    "exp": {
+      "saturated": "{frac} % der Donuts sind gesättigt. Kürzer belichten oder Gain senken.",
+      "weak": "Auch die helleren Donut-Ringe sind schwach (S/N {snr} pro Pixel). Länger belichten, etwa {exp} s.",
+      "min": "Mindestens {min} s belichten, damit sich das Brodeln der Luft ausmittelt.",
+      "ok": "Belichtung passt (Ring-S/N {snr}, keine Sättigung)."
+    },
+    "field": {
+      "sparse": "Nur {used} brauchbare Donuts. Ein sternreicheres Feld wählen (Milchstraße, offener Sternhaufen) – wichtig sind Sterne bis in die Ecken."
+    },
+    "seeing": {
+      "scatter": "Die Einzelmessungen streuen stark. Länger mitteln; bleibt die Streuung über Minuten, ist der Spiegel vermutlich noch nicht ausgekühlt."
+    }
+  }
+}

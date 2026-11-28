@@ -1,0 +1,126 @@
+{
+  "title": "Newton Collimation",
+  "start": "Start",
+  "stop": "Stop",
+  "notReachable": "The N.I.N.A. plugin \"Newton-Kollimation\" is not reachable. Is it installed and is its HTTP interface enabled?",
+  "port": "Plugin port",
+  "retry": "Connect",
+  "error": "Error",
+  "focus": "Focuser",
+  "fromDonuts": "from donut size",
+  "mode": "Measurement",
+  "modes": {
+    "both": "both sides of focus (most accurate)",
+    "two": "one side, two distances",
+    "single": "one side, one distance (model reference)",
+    "singleCal": "one side, one distance (calibrated shadow reference)"
+  },
+  "frames": "frames",
+  "turned": "I turned a screw",
+  "otherSide": "Other side of focus",
+  "preview": "Live frame with donut fits",
+  "axisOffset": "Axis offset (primary)",
+  "tilt": "Focal plane tilt (secondary)",
+  "residualComa": "Corrector residual coma",
+  "cornerFocus": "Field curvature (corner)",
+  "under": "undercorrected",
+  "over": "overcorrected",
+  "assistant": "Measurement assistant",
+  "primary": "Primary mirror (seen from behind)",
+  "primaryHint": "Turns are sum-free, the focus stays where it is.",
+  "secondary": "Secondary mirror (seen from the front)",
+  "secondaryHint": "Per degree the secondary tilts about 5× more than the primary.",
+  "measuring": "Measuring …",
+  "clockwise": "↻ clockwise",
+  "counterClockwise": "↺ counter-clockwise",
+  "capture": "Capture",
+  "defocus": "Defocus ± mm",
+  "exposure": "Exposure s",
+  "save": "Save",
+  "optics": "Optics",
+  "sources": {
+    "nina": "N.I.N.A.",
+    "camera": "camera driver",
+    "override": "overridden",
+    "default": "default – please set"
+  },
+  "overrideTitle": "Override optics values",
+  "overrideHint": "Values come from N.I.N.A. (profile, camera driver). 0 = use the N.I.N.A. value. The corrector factor converts the system focal length of the profile back to the mirror.",
+  "focalLength": "Mirror focal length mm",
+  "fRatio": "Mirror f-ratio",
+  "pixelSize": "Pixel size µm",
+  "correctorFactor": "Corrector factor",
+  "remeasure": "Measure again",
+  "workflow": "Workflow",
+  "wfAuto": "Automatic (measure → adjust)",
+  "wfManual": "Manual (I move the focuser)",
+  "measureProgress": "Measuring progress",
+  "calibrated": "Shadow reference calibrated",
+  "apply": "Apply",
+  "phase": {
+    "measure": "Phase 1: measuring {done}/{total}",
+    "measureSub": "focuser alternates inside and outside focus – please do not touch the telescope",
+    "adjust": "Phase 2: adjusting",
+    "adjustSub": "focuser stays at {focus} – turn the screws as shown",
+    "refining": "telescope calm: measuring the other focus side again",
+    "manual": "Manual",
+    "manualSub": "You drive the focuser yourself."
+  },
+  "stability": {
+    "stable": "Telescope steady",
+    "disturbed": "Telescope shaking – frame discarded",
+    "settling": "Telescope shaking – waiting to settle ({n}/{m})",
+    "shift": "star field shifted by {a}″",
+    "smear": "stars smeared",
+    "reset": "Movement detected – measurement restarted"
+  },
+  "areas": {
+    "Fokus": "Focus",
+    "Messung": "Measurement",
+    "Belichtung": "Exposure",
+    "Sternfeld": "Star field",
+    "Seeing": "Seeing"
+  },
+  "tips": {
+    "focus": {
+      "inFocus": "Practically in focus, no donuts. Move out or in, to about {target}.",
+      "noDonuts": "No usable donuts. Check the defocus, about {target}, and pick a field with well separated stars.",
+      "noStars": "No stars detected. Check clouds, exposure and focus.",
+      "tooSmall": {
+        "out": "Donuts too small (radius {radius} px): move further out (extrafocal), to about {target}.",
+        "in": "Donuts too small (radius {radius} px): move further in (intrafocal), to about {target}."
+      },
+      "overlap": {
+        "out": "Many donuts overlap or are clipped ({loss} %): move in a little, to about {target}.",
+        "in": "Many donuts overlap or are clipped ({loss} %): move out a little, to about {target}."
+      },
+      "ok": "Defocus is fine (donut radius {radius} px).",
+      "tooLarge": {
+        "out": "Donuts larger than needed (radius {radius} px): move in a little; about {target} is enough and leaves more stars without overlap.",
+        "in": "Donuts larger than needed (radius {radius} px): move out a little; about {target} is enough and leaves more stars without overlap."
+      }
+    },
+    "meas": {
+      "single": {
+        "sysTol": "Only one focus side, one distance: the primary relies on the model reference for the secondary shadow (systematic about ±{sys} mm at {tol} mm tolerance), and the field tilt (secondary) is only roughly known from one side. Best go through focus to the other side once; alternatively a second distance on this side, e.g. {second}.",
+        "sys": "Only one focus side, one distance: the primary relies on the model reference for the secondary shadow (systematic about ±{sys} mm), and the field tilt (secondary) is only roughly known from one side. Best go through focus to the other side once; alternatively a second distance on this side, e.g. {second}.",
+        "plain": "Only one focus side, one distance: the primary relies on the model reference for the secondary shadow, and the field tilt (secondary) is only roughly known from one side. Best go through focus to the other side once; alternatively a second distance on this side, e.g. {second}."
+      },
+      "singleCal": "One focus side with a calibrated shadow reference: the primary is measured almost as accurately as with both sides. The field tilt (secondary) is only roughly known from one side – adjust the secondary after “Measure again” (both sides).",
+      "two": "Two distances on one side: primary without the model reference. For the secondary tilt the other focus side still gains about a factor of 2.",
+      "both": "Both focus sides in the measurement window: highest accuracy."
+    },
+    "exp": {
+      "saturated": "{frac} % of the donuts are saturated. Shorten the exposure or lower the gain.",
+      "weak": "Even the brighter donut rings are faint (S/N {snr} per pixel). Expose longer, about {exp} s.",
+      "min": "Expose at least {min} s so that the boiling of the air averages out.",
+      "ok": "Exposure is fine (ring S/N {snr}, no saturation)."
+    },
+    "field": {
+      "sparse": "Only {used} usable donuts. Pick a richer field (Milky Way, open cluster) – stars out to the corners matter."
+    },
+    "seeing": {
+      "scatter": "The single measurements scatter a lot. Average longer; if the scatter persists for minutes, the mirror has probably not cooled down yet."
+    }
+  }
+}

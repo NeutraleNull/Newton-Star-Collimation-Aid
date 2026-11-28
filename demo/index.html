@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Newton-Kollimation am Stern – Web-Demo</title>
+<meta name="description" content="Kollimation für Newton-Teleskope aus defokussierten Sternen im Live-Bild der Astrokamera: komafreier Punkt, Bildfeld-Kippung und Korrektor-Abstand als Schraubendrehungen in Grad. Web-Demo mit Simulator und echter Auswertung.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="de_DE">
+<meta property="og:locale:alternate" content="en_GB">
+<meta property="og:title" content="Newton-Kollimation am Stern – Web-Demo">
+<meta property="og:url" content="https://neutralenull.github.io/Newton-Star-Collimation-Aid/">
+<meta property="og:description" content="Haupt- und Fangspiegel aus Live-Sternbildern justieren: simulierte Kamera, echte Messkette, Empfehlung in Grad pro Schraube. Ein Kollimationsassistent für N.I.N.A.">
+<meta name="theme-color" content="#0f1420">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1420'/%3E%3Ccircle cx='16' cy='16' r='10.5' fill='none' stroke='%23dc9440' stroke-width='4'/%3E%3Ccircle cx='17.6' cy='14.6' r='3.6' fill='%233fa2d6'/%3E%3C/svg%3E">
+<script>
+  // Pick the language before the first paint (same rule as initialLang() in app.js):
+  // ?lang= in the URL, then an earlier click on DE/EN, then the browser's first language (de* -> de, else en).
+  // The HTML text is German; English visitors see the page once app.js has swapped the strings.
+  (function () {
+    var h = document.documentElement, l = 'en';
+    try {
+      var q = new URLSearchParams(location.search).get('lang'), s = null;
+      try { s = localStorage.getItem('cn-lang'); } catch (e) {}
+      var n = String((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase();
+      l = (q === 'de' || q === 'en') ? q : (s === 'de' || s === 'en') ? s : (n.indexOf('de') === 0 ? 'de' : 'en');
+    } catch (e) {}
+    h.lang = l;
+    if (l !== 'de') { h.classList.add('i18n-pending'); setTimeout(function () { h.classList.remove('i18n-pending'); }, 2500); }
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;700&family=Barlow+Condensed:wght@500;600&display=swap">
+<link rel="stylesheet" href="./styles.css">
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" focusable="false" width="0" height="0">
+  <!-- red light: keep luminance, drop green and blue (dark adaptation at the telescope) -->
+  <filter id="nightred" color-interpolation-filters="sRGB">
+    <feColorMatrix type="matrix" values="0.32 0.50 0.10 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/>
+  </filter>
+</svg>
+
+<div class="page" id="page">
+<a class="skip" href="#tool" data-i18n="skip">Zum Werkzeug springen</a>
+
+<header class="masthead">
+  <a class="brand" href="#top">
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><circle cx="16" cy="16" r="10.5" fill="none" stroke-width="4" style="stroke:var(--prim)"/><circle cx="17.6" cy="14.6" r="3.6" style="fill:var(--sec)"/></svg>
+    <span data-i18n="brand">Kollimation am Stern</span>
+  </a>
+  <nav class="nav" aria-label="Abschnitte" data-i18n-aria="navLabel">
+    <a href="#tool" data-i18n="navDemo">Demo</a>
+    <a href="#prinzip" data-i18n="navHow">Prinzip</a>
+    <a href="#fokusseiten" data-i18n="navSides">Fokusseiten</a>
+    <a href="#genauigkeit" data-i18n="navAcc">Genauigkeit</a>
+    <a href="#grenzen" data-i18n="navLimits">Grenzen</a>
+  </nav>
+  <div class="prefs">
+    <div class="seg" role="group" aria-label="Sprache" data-i18n-aria="langLabel">
+      <button type="button" data-lang="de" aria-pressed="true" lang="de" aria-label="Deutsch">DE</button>
+      <button type="button" data-lang="en" aria-pressed="false" lang="en" aria-label="English">EN</button>
+    </div>
+    <button type="button" id="redBtn" class="red-toggle" aria-pressed="false" data-i18n-attr="title:redHint">
+      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="4.2" fill="currentColor"/><path d="M10 1.5v2.6M10 15.9v2.6M1.5 10h2.6M15.9 10h2.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span data-i18n="red">Rotlicht</span>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+<section class="intro" aria-labelledby="h1">
+  <h1 id="h1"><span data-i18n="h1a">Newton-Kollimation</span> <span data-i18n="h1b">am Stern</span></h1>
+  <div class="intro-text">
+    <p class="lead" data-i18n="lead">Ein N.I.N.A.-Plugin misst aus defokussierten Sternen im Live-Bild der Astrokamera, wie Haupt- und Fangspiegel stehen, und sagt dir, welche Schraube du um wie viel Grad drehen musst.</p>
+  </div>
+</section>
+
+<section id="tool" class="tool" aria-labelledby="toolTitle" tabindex="-1">
+  <h2 class="vh" id="toolTitle" data-i18n="toolTitle">Live-Demo</h2>
+
+  <div class="dock">
+    <div class="deck">
+      <div class="view">
+        <div class="frame-wrap">
+        <div class="frame" id="frame">
+          <canvas id="live" role="img" aria-label="Simuliertes Kamerabild mit erkannten Donuts und Messmarken" data-i18n-aria="frameAria"></canvas>
+          <span class="frame-tag"><span class="dot" aria-hidden="true"></span><span data-i18n="frameTag">Simulierte Kamera</span> <span id="camInfo"></span></span>
+          <span class="frame-scale" data-i18n="holeScale">Teilung 1 mm, Lochversatz 6× überhöht</span>
+          <span class="frame-boot" id="boot" data-i18n="booting">Simulator startet …</span>
+          <span class="frame-busy" id="busy" aria-hidden="true"></span>
+        </div>
+        <div class="frame-state" id="frameState" aria-live="polite" hidden>
+          <span class="badge" id="stab"></span>
+          <span class="badge warn" id="stabReset" hidden></span>
+        </div>
+        </div>
+
+        <div class="status">
+          <dl class="stats">
+            <div><dt data-i18n="statFrame">Bild</dt><dd id="cFrame">0</dd></div>
+            <div><dt data-i18n="statDonuts">Donuts</dt><dd id="cDonuts">0</dd></div>
+            <div><dt data-i18n="statWindow">Fenster</dt><dd id="cPairs">0</dd></div>
+            <div class="state"><dt class="vh" data-i18n="statState">Zustand</dt><dd id="runState">belichtet …</dd></div>
+          </dl>
+          <div class="status-btns">
+          <button type="button" id="miniOpt" class="btn btn-quiet" aria-pressed="true" data-i18n-attr="title:miniOptHint">
+            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="10" width="6" height="4.5" rx=".8" fill="currentColor"/></svg>
+            <span data-i18n="miniOpt">Mini-Ansicht</span>
+          </button>
+          <button type="button" id="run" class="btn btn-quiet" aria-pressed="false">
+            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M6.5 4.5v11M13.5 4.5v11" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M6.5 4.2 16 10l-9.5 5.8Z" fill="currentColor"/></svg>
+            <span id="runLabel">Pause</span>
+          </button>
+          </div>
+        </div>
+
+        <p class="err" id="err" role="alert" hidden></p>
+
+        <ul class="legend" aria-label="Legende" data-i18n-aria="legendLabel">
+          <li><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="4.5" style="fill:var(--prim)"/></svg><span data-i18n="legC">C komafreier Punkt</span></li>
+          <li><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke-width="1.5" stroke-dasharray="3 2.5" style="stroke:var(--prim)"/></svg><span data-i18n="legTol">Toleranzkreis</span></li>
+          <li><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 15 15 5" stroke-width="2.4" style="stroke:var(--sec)"/><path d="M16.5 3.8 10.5 5.6 14.6 9.6Z" style="fill:var(--sec)"/></svg><span data-i18n="legT">Bildfeld-Kippung T</span></li>
+          <li><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4 16 10 10 16 4 10Z" fill="none" stroke-width="1.8" style="stroke:var(--cam)"/></svg><span data-i18n="legH">H Schattenpunkt, Ring = Soll</span></li>
+          <li><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="8" cy="11" r="6" fill="none" stroke-width="1" style="stroke:var(--mute)"/><path d="M8 11 15 6" stroke-width="1.4" style="stroke:var(--ink)"/></svg><span data-i18n="legHole">Lochversatz je Donut</span></li>
+        </ul>
+
+        <div class="lupe-block">
+          <h3 class="h-small"><span data-i18n="lupeTitle">Lupe</span> <span class="h-note" data-i18n="lupeNote">Live 0,1 s in voller Kameraauflösung · Rand = Hauptspiegel, Loch = Fangspiegelschatten (Fits aus dem 2-s-Bild)</span></h3>
+          <div class="lupe" id="lupe"></div>
+        </div>
+      </div>
+
+      <div class="console">
+        <div class="readouts">
+          <div class="readout" id="roC">
+            <span class="ro-label"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" style="fill:var(--prim)"/></svg><span data-i18n="roC">Achsversatz C</span></span>
+            <span class="ro-value" id="vC">–</span>
+            <span class="gauge" aria-hidden="true"><span class="gauge-fill" id="gC"></span><span class="gauge-tol"></span></span>
+            <span class="ro-note" id="nC"></span>
+          </div>
+          <div class="readout" id="roT">
+            <span class="ro-label"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" style="fill:var(--sec)"/></svg><span data-i18n="roT">Bildfeld-Tilt T</span></span>
+            <span class="ro-value" id="vT">–</span>
+            <span class="gauge" aria-hidden="true"><span class="gauge-fill sec" id="gT"></span><span class="gauge-tol"></span></span>
+            <span class="ro-note" id="nT"></span>
+          </div>
+          <div class="readout">
+            <span class="ro-label" data-i18n="roCC">Korrektor: Restkoma</span>
+            <span class="ro-value" id="vB">–</span>
+            <span class="ro-note" id="nB">aus der nach außen wachsenden Koma</span>
+          </div>
+          <div class="readout">
+            <span class="ro-label" data-i18n="roCurv">Bildfeldwölbung</span>
+            <span class="ro-value" id="vF">–</span>
+            <span class="ro-note" data-i18n="curvNote">Fokusversatz Ecke gegen Mitte</span>
+          </div>
+        </div>
+
+        <div class="assist block">
+          <h3 class="h-small" data-i18n="assistTitle">Mess-Assistent</h3>
+          <p class="note en-only" id="assistNote" data-i18n="assistNote"></p>
+          <ul class="tips" id="tips"><li class="tip-empty" data-i18n="tipsWaiting">Wartet auf das erste Bild …</li></ul>
+        </div>
+
+        <div class="workflow block" id="workflow" hidden>
+          <h3 class="h-small" data-i18n="wfHead">Ablauf</h3>
+          <fieldset class="seg-field">
+            <legend class="vh" data-i18n="wfLegend">Ablauf wählen</legend>
+            <div class="seg wide wf">
+              <label><input type="radio" name="wf" value="auto" checked><span data-i18n="wfAuto">Automatisch (Vermessen → Justieren)</span></label>
+              <label><input type="radio" name="wf" value="manual"><span data-i18n="wfManual">Manuell</span></label>
+            </div>
+          </fieldset>
+          <ol class="phases" id="phases">
+            <li id="ph1"><span class="ph-name"><span class="ph-n" aria-hidden="true">1</span><span data-i18n="ph1">Vermessen</span></span><span class="ph-track" id="ph1Bar" role="progressbar" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" data-i18n-aria="ph1Aria"><span class="ph-fill" id="ph1Fill"></span></span></li>
+            <li id="ph2"><span class="ph-name"><span class="ph-n" aria-hidden="true">2</span><span data-i18n="ph2">Justieren</span></span><span class="ph-track" aria-hidden="true"><span class="ph-fill" id="ph2Fill"></span></span></li>
+          </ol>
+          <p class="ph-text" id="phText" aria-live="polite"></p>
+          <button type="button" class="btn btn-quiet" id="remeasure" data-i18n="remeasure">Neu vermessen</button>
+        </div>
+
+        <div class="focuser block">
+          <h3 class="h-small" data-i18n="focTitle">Fokussierer</h3>
+          <div class="fpos">
+            <output class="fnum" id="fPos" aria-live="polite">+2,00 mm</output>
+            <span class="fside" id="fSide">extrafokal</span>
+          </div>
+          <p class="fmeas" id="fMeas"></p>
+          <svg class="rail" id="rail" viewBox="0 0 320 60" aria-hidden="true"></svg>
+          <div class="fbtn">
+            <button type="button" class="btn" data-fm="-0.5" data-i18n-attr="aria-label:in05Aria"><span data-i18n="in05">rein 0,5</span></button>
+            <button type="button" class="btn" data-fm="-0.1" data-i18n-attr="aria-label:in01Aria"><span data-i18n="in01">rein 0,1</span></button>
+            <button type="button" class="btn" data-fm="0.1" data-i18n-attr="aria-label:out01Aria"><span data-i18n="out01">raus 0,1</span></button>
+            <button type="button" class="btn" data-fm="0.5" data-i18n-attr="aria-label:out05Aria"><span data-i18n="out05">raus 0,5</span></button>
+          </div>
+          <div class="fbtn two">
+            <button type="button" class="btn" id="fFlip" data-i18n="btnFlip">Durch den Fokus auf die andere Seite</button>
+            <button type="button" class="btn" id="fZero" data-i18n="btnZero">In den Fokus</button>
+          </div>
+          <p class="note auto-hint" id="fAutoHint" hidden data-i18n="autoHint">Im Automatikmodus fährt N.I.N.A. den Fokussierer. Zum Selbstfahren auf Manuell stellen.</p>
+          <p class="plan"><span class="plan-k" data-i18n="planLabel">Messplan</span> <span id="fMode">–</span></p>
+        </div>
+
+        <div class="capture block">
+          <h3 class="h-small" data-i18n="capTitle">Aufnahme</h3>
+          <div class="fields">
+            <label class="field"><span data-i18n="expLabel">Belichtung</span>
+              <select id="exp">
+                <option value="0.5" data-i18n="exp05">0,5 s</option>
+                <option value="1">1 s</option>
+                <option value="2" selected>2 s</option>
+                <option value="4">4 s</option>
+                <option value="8">8 s</option>
+              </select>
+            </label>
+            <label class="field"><span data-i18n="goalLabel">Ziel</span>
+              <select id="mode">
+                <option value="imaging" data-i18n="goalImaging">Bildfeld (C und Tilt)</option>
+                <option value="full" data-i18n="goalFull">Mechanik (experimentell)</option>
+              </select>
+            </label>
+          </div>
+          <p class="note" data-i18n="goalNote">Bildfeld: Der Fangspiegel gleicht einen Kamera-Tilt mit aus. Mechanik schätzt den Kamera-Tilt zusätzlich, ist in der Simulation aber ungenau. Eine neue Belichtungszeit startet die Messung neu.</p>
+          <button type="button" class="btn btn-quiet" id="restart" data-i18n="restart">Messung neu starten</button>
+        </div>
+      </div>
+
+      <section class="history" aria-labelledby="histTitle">
+        <div class="hist-head">
+          <h3 class="h-small" id="histTitle" data-i18n="histTitle">Verlauf</h3>
+          <ul class="hist-keys">
+            <li><span class="k-band" aria-hidden="true"></span><span data-i18n="histBand">Toleranz bei 2″ Seeing</span></li>
+            <li><span class="k-turn" aria-hidden="true"></span><span data-i18n="histTurn">Schraube gedreht</span></li>
+            <li class="stab-only"><span class="k-reset" aria-hidden="true"></span><span data-i18n="histReset">Bewegung erkannt, neu gestartet</span></li>
+            <li class="truth-only"><span class="k-truth" aria-hidden="true"></span><span data-i18n="histTruth">Wahrheit</span></li>
+          </ul>
+        </div>
+        <div class="hist-plot" id="histPlot">
+          <svg id="hist" role="img" aria-label="Verlauf von Achsversatz und Tilt über die Bilder" data-i18n-aria="histAria"></svg>
+          <div class="hist-tip" id="histTip" hidden></div>
+        </div>
+        <p class="note" id="histSummary"></p>
+      </section>
+    </div>
+
+    <div class="mirrors">
+      <section class="mirror" aria-labelledby="pTitle">
+        <h3 class="m-title" id="pTitle"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" style="fill:var(--prim)"/></svg><span data-i18n="primTitle">Hauptspiegel</span> <span class="h-note" data-i18n="primView">von hinten</span></h3>
+        <svg class="plate" id="pPlate" viewBox="0 0 300 190" role="img" aria-label="Kippebene des Hauptspiegels, überhöht" data-i18n-aria="primPlateAria"></svg>
+        <p class="m-meta" id="pErr">–</p>
+        <ul class="screws" id="pList"></ul>
+        <details class="screw-setup">
+          <summary><span id="angPLbl" data-i18n="angP">Lage Schraube A (° ab Auszug)</span></summary>
+          <div class="range-row">
+            <input type="range" id="angP" aria-labelledby="angPLbl" class="ang-prim" min="-180" max="180" step="15" value="0" aria-describedby="angPNote">
+            <input type="number" id="angPNum" class="num-input" min="-180" max="180" step="1" value="0" inputmode="numeric" data-i18n-aria="angPNum"><span class="deg-unit" aria-hidden="true">°</span>
+          </div>
+          <p class="note" id="angPNote" data-i18n="angPNote">0° = am Auszug, + im Uhrzeigersinn. Nicht genormt.</p>
+        </details>
+        <p class="note" id="pNote" data-i18n="primNote">Drehsinn von hinten gesehen; rechts schiebt den Spiegel nach vorn.</p>
+      </section>
+      <section class="mirror" aria-labelledby="sTitle">
+        <h3 class="m-title" id="sTitle"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" style="fill:var(--sec)"/></svg><span data-i18n="secTitle">Fangspiegel</span> <span class="h-note" data-i18n="secView">von vorn</span></h3>
+        <svg class="plate" id="sPlate" viewBox="0 0 300 190" role="img" aria-label="Kippebene des Fangspiegels, überhöht" data-i18n-aria="secPlateAria"></svg>
+        <p class="m-meta" id="sErr">–</p>
+        <ul class="screws" id="sList"></ul>
+        <details class="screw-setup">
+          <summary><span id="angSLbl" data-i18n="angS">Lage Schraube 1 (° ab Auszug)</span></summary>
+          <div class="range-row">
+            <input type="range" id="angS" aria-labelledby="angSLbl" class="ang-sec" min="-180" max="180" step="15" value="60" aria-describedby="angSNote">
+            <input type="number" id="angSNum" class="num-input" min="-180" max="180" step="1" value="60" inputmode="numeric" data-i18n-aria="angSNum"><span class="deg-unit" aria-hidden="true">°</span>
+          </div>
+          <p class="note" id="angSNote" data-i18n="angSNote">0° = am Auszug, + gegen den Uhrzeigersinn. Nicht genormt.</p>
+        </details>
+        <p class="note" data-i18n="secNote">Drehsinn von vorn gesehen; links löst die Druckschraube.</p>
+      </section>
+      <section class="mirror cam" aria-labelledby="cTitle">
+        <h3 class="m-title" id="cTitle"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" style="fill:var(--cam)"/></svg><span data-i18n="camTitle">Kamera und Auszug</span> <span class="h-note" data-i18n="camView">Diagnose</span></h3>
+        <svg class="plate" id="cPlate" viewBox="0 0 300 190" role="img" aria-label="Kippebene der Kamera, überhöht" data-i18n-aria="camPlateAria"></svg>
+        <p class="m-meta" id="cErr">–</p>
+        <p class="note" id="cText"></p>
+      </section>
+    </div>
+  </div>
+
+  <section class="simulator" aria-labelledby="simTitle">
+    <div class="sim-inner">
+      <div class="sim-head">
+        <h3 class="sim-title" id="simTitle" data-i18n="simTitle">Simulator</h3>
+        <p class="note" data-i18n="simSub">Ersetzt Teleskop, Himmel und deine Hände an den Schrauben. Im Plugin gibt es diesen Teil nicht.</p>
+      </div>
+      <div class="sim-cols">
+        <div class="sim-col">
+          <fieldset class="seg-field">
+            <legend data-i18n="scopeLabel">Teleskop</legend>
+            <div class="seg wide">
+              <label><input type="radio" name="scope" value="f375" checked><span data-i18n="scopeF375">200/750 f/3,75</span></label>
+              <label><input type="radio" name="scope" value="f5"><span data-i18n="scopeF5">200/1000 f/5</span></label>
+            </div>
+          </fieldset>
+          <label class="field"><span data-i18n="seeingLabel">Seeing</span>
+            <select id="seeing">
+              <option value="wind" selected data-i18n="seeing_wind">2″, Wind 3 m/s</option>
+              <option value="calm" data-i18n="seeing_calm">2″, windstill</option>
+              <option value="tube" data-i18n="seeing_tube">2″, windstill und Tubusseeing</option>
+              <option value="good" data-i18n="seeing_good">1,5″, gut</option>
+              <option value="poor" data-i18n="seeing_poor">3,5″, schlecht, Wind 5 m/s</option>
+            </select>
+          </label>
+          <p class="note" data-i18n="simCost">Gerechnet wird mit Bin 3 und etwa 4000 Strahlen pro Stern, damit es auch auf Laptops flüssig läuft.</p>
+        </div>
+        <div class="sim-col">
+          <div class="field range-field">
+            <label for="bf"><span data-i18n="bfLabel">Kamera-Abstand zum Korrektor</span></label>
+            <div class="range-row">
+              <input type="range" id="bf" min="-3" max="3" step="0.5" value="0" aria-describedby="bfNote">
+              <output id="bfOut" for="bf">±0,0 mm</output>
+            </div>
+            <span class="note" id="bfNote" data-i18n="bfNote">Abweichung vom Arbeitsabstand, + = zu weit</span>
+          </div>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="cc" checked><span data-i18n="ccLabel">Komakorrektor</span></label>
+            <label class="check"><input type="checkbox" id="reveal"><span data-i18n="revealLabel">Wahrheit zeigen</span></label>
+          </div>
+          <div class="truth" id="truth" hidden>
+            <h4 class="h-tiny" data-i18n="truthTitle">Wahrheit</h4>
+            <dl id="truthList"></dl>
+          </div>
+        </div>
+        <div class="sim-col">
+          <div class="sim-actions">
+            <button type="button" class="btn btn-ink" id="apply" data-i18n="applyBtn">Empfehlung drehen (±20 % Handfehler)</button>
+            <button type="button" class="btn" id="rand" data-i18n="randBtn">Neue Dejustage</button>
+          </div>
+          <div class="manual">
+            <h4 class="h-tiny" data-i18n="manualTitle">Schrauben von Hand</h4>
+            <div class="manual-grid" id="turns"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</section>
+
+<section id="prinzip" class="prose-section" aria-labelledby="howTitle">
+  <div class="sec-head">
+    <h2 id="howTitle" data-i18n="howTitle">Was die Donuts verraten</h2>
+    <p class="sec-lead" data-i18n="howLead">Jeder defokussierte Stern ist ein kleines Bild des Teleskops: Der helle Ring ist der Hauptspiegel, das dunkle Loch der Schatten des Fangspiegels. Das Plugin vermisst Ring und Loch bei allen Sternen im Feld und fittet daraus Feldmodelle über alle Bilder der letzten Minute.</p>
+  </div>
+  <div class="how">
+    <article class="how-item">
+      <figure class="diagram" id="figComa" aria-hidden="true"></figure>
+      <h3 data-i18n="how1Title">Koma zeigt den Hauptspiegel</h3>
+      <p class="fig-cap" data-i18n="fig1">Loch neben der Mitte, im ganzen Feld gleich</p>
+      <p data-i18n-html="how1">Ist der Hauptspiegel gekippt, liegt seine optische Achse neben der Sensormitte. Mit Komakorrektor bleibt eine konstante Koma im ganzen Feld: In jedem Donut sitzt das Loch etwas neben der Mitte, intra- und extrafokal in dieselbe Richtung. Daraus folgt der komafreie Punkt <b>C</b>. 1 mrad Kippung des Hauptspiegels verschiebt C um 1,02 mm, der Fangspiegel bewegt C nur wenig. Ob das Loch mittig sitzt, sagt dabei nichts: Auch bei perfekt justiertem Spiegel verschiebt der Fangspiegel-Offset den Schatten, bei f/3,75 um knapp 5 % des Donut-Radius. Diese Verschiebung kehrt sich aber zwischen intra- und extrafokal um, die Koma nicht. Nur der gleichgerichtete Anteil zählt.</p>
+    </article>
+    <article class="how-item">
+      <figure class="diagram" id="figTilt" aria-hidden="true"></figure>
+      <h3 data-i18n="how2Title">Bildfeld-Kippung zeigt den Fangspiegel</h3>
+      <p class="fig-cap" data-i18n="fig2">Donuts wachsen zu einer Feldseite hin</p>
+      <p data-i18n-html="how2">Ein gekippter Fangspiegel verschiebt C kaum, kippt aber die Bildebene gegen den Sensor. Die Donuts werden dann zu einer Feldseite hin gleichmäßig größer. Daraus folgt der Tilt <b>T</b>. Der Hauptspiegel kippt die Bildebene praktisch nicht. Eine schiefe Kamera erzeugt dasselbe Muster; im Ziel Bildfeld gleicht der Fangspiegel beides aus. Wer beides trennen will, dreht die Kamera um 180° und misst T erneut.</p>
+    </article>
+    <article class="how-item">
+      <figure class="diagram" id="figCC" aria-hidden="true"></figure>
+      <h3 data-i18n="how3Title">Restkoma zeigt den Korrektor-Abstand</h3>
+      <p class="fig-cap" data-i18n="fig3">Lochversatz wächst nach außen</p>
+      <p data-i18n-html="how3">Sitzt die Kamera nicht im Arbeitsabstand des Komakorrektors, bleibt Koma, die nach außen wächst, dazu Bildfeldwölbung. Beides wird mitgefittet und verfälscht die Kollimation nicht. Angezeigt werden die Restkoma in Prozent, unter- oder überkorrigiert, und der Fokusversatz in der Sensorecke. Ob das „zu nah“ oder „zu weit“ bedeutet, hängt vom Korrektor ab: einmal mit einem anderen Abstandsring messen.</p>
+    </article>
+  </div>
+  <div class="steps">
+    <h3 data-i18n="stepsTitle">Messablauf</h3>
+    <ol>
+      <li data-i18n="step1">Fokussierer aus dem Fokus fahren, bis die Donuts 15–30 px Radius haben. Bei f/3,75 und Bin 2 sind das etwa ±1,0–1,5 mm.</li>
+      <li data-i18n="step2">Je 2–4 s belichten, ohne Sättigung, am besten abwechselnd intra- und extrafokal.</li>
+      <li data-i18n="step3">Etwa eine Minute mitteln, Empfehlung ablesen, Schrauben drehen. Danach startet die Messung neu, weil alte Bilder nicht mehr gelten.</li>
+    </ol>
+    <p class="note" data-i18n="stepsNote">Der Mess-Assistent schlägt Defokus und Belichtung selbst vor. In N.I.N.A. lässt sich alles über die Fokussierer- und Kamerasteuerung automatisieren.</p>
+  </div>
+</section>
+
+<section id="fokusseiten" class="prose-section" aria-labelledby="sidesTitle">
+  <div class="sec-head">
+    <h2 id="sidesTitle" data-i18n="sidesTitle">Eine Fokusseite oder beide?</h2>
+  </div>
+  <div class="sides">
+    <div class="sides-text">
+      <p data-i18n="sides1">Koma verschiebt das Loch intra- und extrafokal in dieselbe Richtung. Die Parallaxe des Fangspiegelschattens kehrt dagegen das Vorzeichen um. Mit Bildern von beiden Seiten trennt die Auswertung beides direkt.</p>
+      <figure class="diagram wide" id="figSides" aria-hidden="true"></figure>
+      <p data-i18n="sides2">Wer auf einer Seite bleibt, misst am besten zwei Abstände: Die Parallaxe wächst mit der Donut-Größe, die Koma nicht. Bei nur einem Abstand muss die Auswertung die Schattenlage aus dem Optikmodell nehmen. Stimmt das Modell nicht, etwa weil der Fangspiegel-Offset 1 mm falsch eingetragen ist, kostet das rund zwei Drittel der Toleranz.</p>
+      <p data-i18n="sides3" class="sides3">Am meisten profitiert der Fangspiegel: Vignettierungseffekte auf den Donut-Radius heben sich nur zwischen intra und extra auf. Die Demo erkennt den Messplan selbst, und der Assistent schlägt bei Bedarf vor, einmal durch den Fokus zu fahren.</p>
+      <h3 class="h-small sides-sub" data-i18n="wfTitle">Automatik: erst vermessen, dann justieren</h3>
+      <p data-i18n="wfText">Im Automatikmodus läuft die Messung in zwei Phasen. Phase 1 vermisst beide Fokusseiten: N.I.N.A. fährt den Fokussierer abwechselnd intra- und extrafokal und kalibriert dabei die Schattenreferenz. Phase 2 lässt den Fokussierer stehen, damit nach jeder Schraubendrehung schnell ein neues Ergebnis kommt.</p>
+      <p data-i18n="shakeText">Bilder, die entstehen, während das Teleskop nach dem Drehen noch wackelt, verwirft die Auswertung, bis es sich beruhigt hat. Springt das Sternfeld, weil eine Schraube gedreht wurde, startet die Messung automatisch neu.</p>
+    </div>
+    <div class="sides-data">
+      <div class="bars-wrap" id="sidesTable"></div>
+    </div>
+  </div>
+</section>
+
+<section id="genauigkeit" class="prose-section" aria-labelledby="accTitle">
+  <div class="sec-head">
+    <h2 id="accTitle" data-i18n="accTitle">Wie genau ist das?</h2>
+    <p class="sec-lead" data-i18n="accLead">Alle Zahlen stammen aus dem Simulator und sind noch nicht an echten Daten geprüft. Toleranz heißt: Die verbleibende Aberration macht einen Stern um höchstens ein Drittel der Seeing-FWHM unschärfer, ausgelegt für 2″ Seeing und APS-C.</p>
+  </div>
+  <div class="acc">
+    <div class="acc-tol">
+      <table class="spec">
+        <caption data-i18n="tolCap">Toleranzen</caption>
+        <thead><tr><td></td><th scope="col">200/1000 f/5</th><th scope="col" data-i18n="scopeF375">200/750 f/3,75</th></tr></thead>
+        <tbody>
+          <tr><th scope="row" data-i18n="roC">Achsversatz C</th><td data-i18n="tolC5">ca. 0,43 mm</td><td><span data-i18n="tolC375">0,18 mm</span><span class="cell-note" data-i18n="tolC375note">am Hauptspiegel nur ca. 5° Schraubendrehung</span></td></tr>
+          <tr><th scope="row" data-i18n="roT">Bildfeld-Tilt T</th><td data-i18n="tolT5">ca. 1,1 mrad</td><td data-i18n="tolT375">0,64 mrad</td></tr>
+        </tbody>
+      </table>
+      <div class="facts">
+        <p data-i18n="acc1">Mit physikalischem Seeing ist 2″ Seeing nicht der begrenzende Faktor. Die Fehler liegen 5–10× unter den Toleranzen, auch bei Windstille und mit Korrektor-Abstandsfehler. Dass Sterne live sichtbar wackeln, schadet kaum: Gemessen wird die Form, nicht die Position.</p>
+        <p data-i18n="acc2">Die Fehlerbalken der Anzeige sind mit beiden Fokusseiten ehrlich. Von einer Seite allein wird der Fangspiegel-Tilt systematisch verfälscht, deshalb nimmt der automatische Ablauf in Ruhephasen die andere Seite wieder dazu.</p>
+        <p data-i18n="acc3">Zu große Donuts kosten Genauigkeit: Bei ±2,5 mm (Radius ca. 44 px) wird der Tilt etwa 1,5× schlechter, weil weniger Sterne ohne Überlappung bleiben, mehr vignettiert wird und die Ringe schwächer sind.</p>
+        <p data-i18n="acc4">1 mrad Kippung entspricht am Hauptspiegel bis zu 22° Schraubendrehung (M6, Schrauben auf r = 70 mm), am Fangspiegel bis zu 4,5° (M4, r = 10 mm). Deshalb zeigt das Plugin Grad statt Umdrehungen.</p>
+      </div>
+    </div>
+    <div class="acc-err">
+      <div class="bars-wrap" id="accTable"></div>
+    </div>
+  </div>
+</section>
+
+<section id="grenzen" class="prose-section" aria-labelledby="limTitle">
+  <div class="sec-head">
+    <h2 id="limTitle" data-i18n="limTitle">Grenzen</h2>
+    <p class="sec-lead" data-i18n="limLead">Die Demo zeigt, was die Auswertung unter kontrollierten Bedingungen kann. Am echten Teleskop kommt hinzu, was der Simulator nicht oder nur vereinfacht kennt.</p>
+  </div>
+  <dl class="limits">
+    <div><dt data-i18n="lim1T">Bisher nur Simulation</dt><dd data-i18n="lim1">Alle Zahlen stammen aus dem Simulator. Der wichtigste nächste Schritt sind echte intra- und extrafokale Serien (FITS) an einem Newton, gern vor und nach einer bewusst verstellten Schraube.</dd></div>
+    <div><dt data-i18n="lim2T">Tubusseeing und warme Spiegel</dt><dd data-i18n="lim2">Langsame, nicht-turbulente Störungen wie die Warmluftfahne über dem Spiegel oder seine Grenzschicht erzeugen eine gemeinsame Koma in allen Sternen und mitteln sich nicht heraus. Der Simulator kennt sie nur als Tubusseeing; echte Fahnen können stärker sein. Ein ausgekühlter Spiegel ist Pflicht, und das Plugin soll bei Drift ohne Schraubendrehung warnen.</dd></div>
+    <div><dt data-i18n="lim3T">Idealer Komakorrektor</dt><dd data-i18n="lim3">Der Simulator zieht die Aberrationen eines perfekt justierten Systems exakt ab. Echte Korrektoren haben eigene Restfehler. Wie stark ein Abstandsfehler wirkt, ist angenommen: −3 % Koma und +12 % Wölbung pro mm.</dd></div>
+    <div><dt data-i18n="lim4T">Kamera-Tilt oder Fangspiegel?</dt><dd data-i18n="lim4">Aus einem einzelnen Bildfeld nicht trennbar. Dafür T bei 0° und bei 180° Kameradrehung messen: Der Mittelwert ist der Kamera-Tilt, die halbe Differenz kommt vom Teleskop. Mit einem Rotator lässt sich das automatisieren.</dd></div>
+    <div><dt data-i18n="lim5T">Sternfeld</dt><dd data-i18n="lim5">Es braucht etwa 20 oder mehr Donuts, verteilt bis in die Ecken. Ein offener Sternhaufen oder die Milchstraße passen gut.</dd></div>
+    <div><dt data-i18n="lim6T">Form des Fangspiegelschattens</dt><dd data-i18n="lim6">Echte Halter werfen keinen kreisrunden Schatten. Das betrifft vor allem den Schattenpunkt H im Modus Mechanik, kaum C und T.</dd></div>
+  </dl>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="foot-brand">
+    <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><circle cx="16" cy="16" r="10.5" fill="none" stroke-width="4" style="stroke:var(--prim)"/><circle cx="17.6" cy="14.6" r="3.6" style="fill:var(--sec)"/></svg>
+    <p><strong data-i18n="footName">Newton-Kollimation am Stern</strong><br><span data-i18n="footTag">Ein Kollimationsassistent für Newton-Teleskope, gebaut für N.I.N.A. und Touch 'N' Stars.</span></p>
+  </div>
+  <nav class="foot-links" aria-label="Links" data-i18n-aria="footLinksLabel">
+    <a href="https://github.com/NeutraleNull/Newton-Star-Collimation-Aid/releases" data-i18n="footPlugin">N.I.N.A.-Plugin (Release)</a>
+    <a href="https://github.com/NeutraleNull/Newton-Star-Collimation-Aid/tree/main/nina/touch-n-stars" data-i18n="footTns">Touch 'N' Stars</a>
+    <a href="https://github.com/NeutraleNull/Newton-Star-Collimation-Aid" data-i18n="footRepo">Quellcode auf GitHub</a>
+  </nav>
+  <div class="foot-small">
+    <p data-i18n="footPrivacy">Simulation und Auswertung laufen lokal in deinem Browser. Es werden keine Messdaten gesendet.</p>
+    <p data-i18n="footState">Stand: November 2026, Prototyp-Phase. Alle Zahlen stammen aus der Simulation.</p>
+  </div>
+</footer>
+</div>
+
+<aside class="mini" id="mini" aria-labelledby="miniTitle">
+  <div class="mini-head">
+    <span class="mini-title" id="miniTitle"><span class="dot" aria-hidden="true"></span><span data-i18n="miniTitle">Live</span></span>
+    <button type="button" class="mini-ic mini-pip" id="miniPip" hidden>
+      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M11 3h6v6M17 3l-7 7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 12v4.5H3.5V5H8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span data-i18n="miniPip">In eigenem Fenster</span>
+    </button>
+    <button type="button" class="mini-ic" id="miniFold" aria-expanded="true">
+      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5 8l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <button type="button" class="mini-ic" id="miniClose">
+      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <button type="button" class="mini-body" id="miniJump">
+    <span class="vh" data-i18n="miniJump">Zur Live-Ansicht springen</span>
+    <canvas class="mini-frame" id="miniFrame" aria-hidden="true"></canvas>
+    <canvas class="mini-donut" id="miniDonut" aria-hidden="true"></canvas>
+    <span class="mini-state"><span class="badge" id="miniStab" hidden></span><span class="mini-phase" id="miniPhase"></span></span>
+    <span class="mini-vals"><span id="miniC"></span><span id="miniT"></span></span>
+    <span class="mini-screws" id="miniScrews"></span>
+  </button>
+</aside>
+</body>
+</html>
