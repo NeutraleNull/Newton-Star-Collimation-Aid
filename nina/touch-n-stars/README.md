@@ -1,45 +1,47 @@
-# Touch 'N' Stars-Seite für Newton-Kollimation
+# Touch 'N' Stars page for Newton-Kollimation
 
-Plugin-Seite für [Touch 'N' Stars](https://github.com/Touch-N-Stars/Touch-N-Stars) (TNS), mit der sich die Kollimationsmessung des N.I.N.A.-Plugins [Newton-Kollimation](../README.md) vom Tablet oder Handy bedienen lässt: Start/Stopp, Ablauf (Automatisch/Manuell) mit Phasenanzeige, Fortschritt, Hinweis „Schattenreferenz kalibriert“ und „Neu vermessen“, Wackelsperre („Teleskop ruhig“ / „Teleskop wackelt – Bild verworfen“), Live-Bild, Achsversatz und Tilt, Restkoma des Korrektors, Mess-Assistent mit „Übernehmen“, Schraubenlisten für Haupt- und Fangspiegel, Aufnahme-Einstellungen und das Überschreiben der Optikwerte.
+**English** · [Deutsch](README.de.md)
 
-## Wie die Anbindung funktioniert
+Plugin page for [Touch 'N' Stars](https://github.com/Touch-N-Stars/Touch-N-Stars) (TNS) that lets you operate the collimation measurement of the N.I.N.A. plugin [Newton-Kollimation](../README.md) from a tablet or phone: Start/Stop, workflow (Automatic/Manual) with phase display, progress, the note “Shadow reference calibrated” and “Measure again”, shake protection (“Telescope steady” / “Telescope shaking – frame discarded”), live frame, axis offset and tilt, residual coma of the corrector, measurement assistant with “Apply”, screw lists for primary and secondary, capture settings and overriding the optics values.
 
-- TNS ist eine Web-App (Vue 3, Pinia, Tailwind, Capacitor), ausgeliefert von einem eigenen N.I.N.A.-Plugin auf Port 5000.
-- TNS hat **keinen Laufzeit-Mechanismus für fremde Plugins**: Erweiterungen sind Ordner unter `src/plugins/<id>/` im TNS-Repo, die beim Bauen eingesammelt werden. Integrationen anderer N.I.N.A.-Plugins sind Seiten im TNS-Repo, die deren Schnittstelle aufrufen.
-- Vorbild ist **Perihelion**: Das Fremd-Plugin betreibt einen eigenen HTTP-Server (Port 1899), TNS ruft ihn direkt auf. Newton-Kollimation macht es genauso: eigener Server auf **Port 1890** mit CORS, Host = der Rechner, mit dem TNS verbunden ist (Port in der Seite änderbar).
-- Die N.I.N.A. *Advanced API* bietet keine dokumentierte Erweiterungsschnittstelle für Fremd-Plugins – deshalb der eigene Port. Das Plugin sendet zusätzlich je Bild das WebSocket-Ereignis `NEWTON-COLLIMATION-RESULT` über die Advanced API (siehe Plugin-README). Die Seite nutzt es bewusst **nicht**: Der WebSocket-Dienst von TNS (`websocketChannelService`) hat nur einen einzigen Nachrichten-Callback, den der Haupt-Store belegt; eine Plugin-Seite müsste ihn umbiegen. Der eigene SSE-Strom liefert ohnehin den vollständigen Status.
-- **Sprache:** Die Seite fragt `status` und `events` mit `?lang=de` (TNS auf Deutsch) bzw. `?lang=en` (alle anderen Sprachen) ab; so kommen Statuszeile und Zahlen im passenden Format. Die Tipps des Assistenten übersetzt die Seite selbst aus `tip.id` und `tip.params` (`plugins.newtonCollimation.tips.<id>`); kennt sie eine ID nicht (neueres Plugin), zeigt sie `tip.text` vom Plugin. Texte mit einer Bedingung haben Varianten: `.out`/`.in` nach `params.outwards`, bei `meas.single` `.sysTol`/`.sys`/`.plain`. Die Tipp-Texte in den Locale-Dateien sind aus `ADVISOR_TEXTS` (`core/advisor.js`) erzeugt und wortgleich mit dem Plugin.
+## How the integration works
 
-Schnittstelle: siehe [HTTP-Schnittstelle im Plugin-README](../README.md#http-schnittstelle-touch-n-stars-tablet-browser).
+- TNS is a web app (Vue 3, Pinia, Tailwind, Capacitor), served by its own N.I.N.A. plugin on port 5000.
+- TNS has **no runtime mechanism for third-party plugins**: extensions are folders under `src/plugins/<id>/` in the TNS repo that are collected at build time. Integrations of other N.I.N.A. plugins are pages in the TNS repo that call their interface.
+- The model is **Perihelion**: the third-party plugin runs its own HTTP server (port 1899), TNS calls it directly. Newton-Kollimation does the same: its own server on **port 1890** with CORS, host = the computer TNS is connected to (port can be changed in the page).
+- The N.I.N.A. *Advanced API* offers no documented extension interface for third-party plugins – hence the separate port. The plugin also sends the WebSocket event `NEWTON-COLLIMATION-RESULT` for each frame via the Advanced API (see the plugin README). The page deliberately does **not** use it: the TNS WebSocket service (`websocketChannelService`) has only a single message callback, which the main store occupies; a plugin page would have to redirect it. The separate SSE stream delivers the full status anyway.
+- **Language:** The page queries `status` and `events` with `?lang=de` (TNS in German) or `?lang=en` (all other languages); this way the status line and numbers come in the matching format. The page translates the assistant's tips itself from `tip.id` and `tip.params` (`plugins.newtonCollimation.tips.<id>`); if it does not know an ID (newer plugin), it shows `tip.text` from the plugin. Texts with a condition have variants: `.out`/`.in` by `params.outwards`, for `meas.single` `.sysTol`/`.sys`/`.plain`. The tip texts in the locale files are generated from `ADVISOR_TEXTS` (`core/advisor.js`) and identical word for word to the plugin.
 
-## Inhalt
+Interface: see [HTTP interface in the plugin README](../README.md#http-interface-touch-n-stars-tablet-browser).
 
-| Datei | Zweck |
+## Contents
+
+| File | Purpose |
 |---|---|
-| `src/plugins/newton-collimation/plugin.json` | Metadaten (Format wie `src/plugins/plugins.md` in TNS) |
-| `src/plugins/newton-collimation/index.js` | Route und Navigation (Muster wie `plugins/cone-error`) |
-| `…/components/CollimationIcon.vue` | Symbol: Spiegelzelle mit drei Schrauben |
-| `…/utils/collimationClient.js` | HTTP-Client, Port einstellbar (Standard 1890) |
-| `…/store/collimationStore.js` | Pinia-Store: Server-Sent Events, Rückfall auf Polling alle 2 s; Befehle inkl. `remeasure` |
-| `…/views/CollimationView.vue` | die Seite |
-| `locales/en.newtonCollimation.json`, `de.newtonCollimation.json` | Texte für `plugins.newtonCollimation`, darunter `tips.*` (Assistent), `phase.*`, `stability.*`, `areas.*` |
+| `src/plugins/newton-collimation/plugin.json` | Metadata (format as in `src/plugins/plugins.md` in TNS) |
+| `src/plugins/newton-collimation/index.js` | Route and navigation (pattern as in `plugins/cone-error`) |
+| `…/components/CollimationIcon.vue` | Icon: mirror cell with three screws |
+| `…/utils/collimationClient.js` | HTTP client, port configurable (default 1890) |
+| `…/store/collimationStore.js` | Pinia store: Server-Sent Events, fallback to polling every 2 s; commands incl. `remeasure` |
+| `…/views/CollimationView.vue` | the page |
+| `locales/en.newtonCollimation.json`, `de.newtonCollimation.json` | Texts for `plugins.newtonCollimation`, including `tips.*` (assistant), `phase.*`, `stability.*`, `areas.*` |
 
-Die Seite nutzt nur Stil-Klassen aus TNS (`tns-card`, `tns-btn-primary`, `tns-btn-secondary`, `tns-input`, `min-h-touch`, `text-content*`, `bg-status-*`, `bg-accent-action`).
+The page uses only style classes from TNS (`tns-card`, `tns-btn-primary`, `tns-btn-secondary`, `tns-input`, `min-h-touch`, `text-content*`, `bg-status-*`, `bg-accent-action`).
 
-## Einbau in Touch 'N' Stars
+## Installing into Touch 'N' Stars
 
-1. TNS forken und klonen, dann `npm ci` (Node 22).
-2. `src/plugins/newton-collimation/` aus diesem Ordner nach `src/plugins/` kopieren.
-3. Die Texte aus `locales/en.newtonCollimation.json` als `plugins.newtonCollimation` in `src/locales/en.json` einfügen, ebenso `de.json`. Englisch ist Pflicht; weitere Sprachen fallen auf Englisch zurück oder lassen sich mit den TNS-Skripten (`add-locale-entry*.js`) ergänzen.
-4. `npm run generate-plugins`, dann die Prüfungen aus TNS' CONTRIBUTING.md: `npm run lint`, `npm run typecheck`, `npm run test:run`, `npm run format:check`, `npm run build`.
-5. Lokal testen: `npm run serve` mit laufendem N.I.N.A., aktivem Plugin Newton-Kollimation und freigegebenem Port 1890; unter Einstellungen → Plugins aktivieren.
-6. Upstream-PR: vorher ein Issue oder eine Diskussion bei TNS eröffnen, CHANGELOG unter `Unreleased` ergänzen, Conventional Commits verwenden.
+1. Fork and clone TNS, then `npm ci` (Node 22).
+2. Copy `src/plugins/newton-collimation/` from this folder to `src/plugins/`.
+3. Insert the texts from `locales/en.newtonCollimation.json` as `plugins.newtonCollimation` into `src/locales/en.json`, likewise `de.json`. English is required; other languages fall back to English or can be added with the TNS scripts (`add-locale-entry*.js`).
+4. `npm run generate-plugins`, then the checks from TNS' CONTRIBUTING.md: `npm run lint`, `npm run typecheck`, `npm run test:run`, `npm run format:check`, `npm run build`.
+5. Test locally: `npm run serve` with N.I.N.A. running, the Newton-Kollimation plugin active and port 1890 allowed; enable it under Settings → Plugins.
+6. Upstream PR: first open an issue or a discussion at TNS, add an entry to the CHANGELOG under `Unreleased`, use Conventional Commits.
 
-## Noch offen
+## Still open
 
-- Die Seite ist noch **nicht im TNS-Build** gelaufen (Lint, Typecheck, Tests, Build).
-- Der Host wird aus `getUrls().PLUGINSERVER_URL` abgeleitet – mit den TNS-Maintainern abzustimmen (Alternative: eigene Konstante wie `PERIHELION_PORT` in `src/services/api/core.js`).
-- PINS-Modus (Linux-NINA-Klon) ist nicht vorgesehen (`isPins: false`).
-- Weitere Sprachen: `tips.*` und die übrigen Texte nach `src/locales/<lang>.json` übernehmen (sonst Englisch). Die Zahlen in `tip.params` kommen auf Deutsch mit Komma, sonst mit Punkt.
-- Die Advanced-API-Ereignisse werden nicht genutzt (siehe oben); falls TNS einmal mehrere WebSocket-Listener erlaubt, könnte die Seite `NEWTON-COLLIMATION-RESULT` statt SSE verwenden.
-- Sicherheit: Die Schnittstelle hat keine Authentifizierung – jeder im LAN kann eine Messung starten und damit den Fokussierer bewegen.
+- The page has **not yet run in the TNS build** (lint, typecheck, tests, build).
+- The host is derived from `getUrls().PLUGINSERVER_URL` – to be agreed with the TNS maintainers (alternative: a separate constant like `PERIHELION_PORT` in `src/services/api/core.js`).
+- PINS mode (Linux NINA clone) is not planned (`isPins: false`).
+- More languages: copy `tips.*` and the other texts to `src/locales/<lang>.json` (otherwise English). The numbers in `tip.params` come with a decimal comma for German, otherwise with a point.
+- The Advanced API events are not used (see above); if TNS ever allows several WebSocket listeners, the page could use `NEWTON-COLLIMATION-RESULT` instead of SSE.
+- Security: the interface has no authentication – anyone on the LAN can start a measurement and thereby move the focuser.

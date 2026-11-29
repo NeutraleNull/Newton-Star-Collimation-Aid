@@ -1,5 +1,7 @@
 # Methode und Validierung
 
+[English](method.md) · **Deutsch**
+
 Wie die Kollimation aus defokussierten Sternen gemessen wird, wie der Ablauf im Plugin aussieht und wie genau das ist. Alle Zahlen stammen aus der Simulation (`core/`, `experiments/`); an echten Daten ist das Verfahren noch nicht geprüft.
 
 ## Kurzfassung

@@ -1,5 +1,7 @@
 # Newton-Kollimation testen (Beta)
 
+[English](TESTING.md) · **Deutsch**
+
 Danke fürs Ausprobieren! Das Plugin ist ein **früher Testbuild**. Die Messung ist per Simulation geprüft. Das Plugin lief stabil im Linux-Fork PINS und in N.I.N.A. 3.2 unter Windows, dort aber nur in einer virtuellen Maschine mit Simulatoren (Kamera, ASCOM-Fokussierer und -Montierung). Mit echter Kamera, Fokussierer und Montierung lief es **noch nie**. Genau das sollst du prüfen.
 
 ## Voraussetzungen
@@ -23,7 +25,7 @@ Das ist der wichtigste Teil. Bitte jeden Punkt kurz mit „ok“ oder „Problem
 - [ ] Im Reiter **Bildaufnahme** blendet das Ring-Symbol links neben „Info“ das Dock-Panel „Newton-Kollimation“ ein. Es zeigt die Kippteller mit dem Marker „Auszug“.
 - [ ] Mit der **Simulator-Kamera** von N.I.N.A.: **Start** im Panel → es werden Bilder aufgenommen, **Stopp** beendet. N.I.N.A. bleibt dabei bedienbar.
   - Sinnvolle Messwerte sind hier nicht zu erwarten, die Simulator-Kamera liefert keine Donuts.
-- [ ] Wenn N.I.N.A. auf Englisch steht: Ist das Panel englisch?
+- [ ] Folgt das Panel der Sprache von N.I.N.A. (Deutsch, wenn N.I.N.A. auf Deutsch steht, sonst Englisch)?
 - [ ] Optional: Im Browser `http://localhost:1890/api/collimation/status` öffnen. Es kommt ein JSON-Text zurück. Beim ersten Mal fragt eventuell die Windows-Firewall.
 
 Stürzt N.I.N.A. ab oder friert ein, ist das der wichtigste Fund überhaupt. Bitte sofort melden, mit Log (siehe unten).

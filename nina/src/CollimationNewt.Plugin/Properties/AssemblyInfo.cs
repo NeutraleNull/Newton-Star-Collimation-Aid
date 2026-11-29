@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 // Plugin manifest (read by NINA's PluginBase). The GUID must never change.
 [assembly: Guid("a86c552b-dfda-4815-90ae-9ce74eec4a08")]
 [assembly: AssemblyTitle("Newton-Kollimation")]
-[assembly: AssemblyDescription("Kollimation von Newton-Teleskopen (Haupt- und Fangspiegel) anhand defokussierter Sterne im Live-Bild.")]
+[assembly: AssemblyDescription("Collimates Newtonian telescopes (primary and secondary mirror) from defocused stars in the live image.")]
 [assembly: AssemblyCompany("NeutraleNull")]
 [assembly: AssemblyProduct("Newton-Kollimation")]
 [assembly: AssemblyCopyright("Copyright © 2026 NeutraleNull, GPL-3.0")]
@@ -16,17 +16,20 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyMetadata("Repository", "https://github.com/NeutraleNull/Newton-Star-Collimation-Aid")]
 [assembly: AssemblyMetadata("Homepage", "https://neutralenull.github.io/Newton-Star-Collimation-Aid/")]
 [assembly: AssemblyMetadata("Tags", "Collimation,Newtonian,Kollimation,Donut")]
-[assembly: AssemblyMetadata("LongDescription", @"Misst aus intra- und/oder extrafokalen Donuts im ganzen Bildfeld:
+// Shown in N.I.N.A.'s plugin list (markdown); English for the international audience, the panel itself is English or German.
+[assembly: AssemblyMetadata("LongDescription", @"Measures from inside- and/or outside-focus donuts across the whole field:
 
-- den komafreien Punkt (Hauptspiegel),
-- die Kippung der Bildebene (Fangspiegel bzw. Kamera),
-- die Restkoma und Bildfeldwölbung des Komakorrektors (Kamera-Abstand).
+- the coma-free point (primary mirror),
+- the tilt of the image plane (secondary mirror or camera),
+- the residual coma and field curvature of the coma corrector (camera spacing).
 
-Daraus berechnet es Schraubendrehungen in Grad für Haupt- und Fangspiegel, live aktualisiert.
+From these it works out screw turns in degrees for the primary and secondary mirror, updated live.
 
-- Mit Fokussierer fährt das Plugin beide Fokusseiten selbst an, ohne Fokussierer erkennt es die Fokusseite am Bild.
-- Ein Wackelschutz verwirft Bilder, während an den Schrauben gedreht wird, und misst danach neu.
-- Ein Mess-Assistent empfiehlt Defokus und Belichtung.
-- Eine HTTP-Schnittstelle erlaubt die Bedienung vom Tablet (z. B. Touch 'N' Stars).
+- With a focuser, the plugin moves to both sides of focus by itself; without one, it reads the focus side from the image.
+- Shake protection discards frames while the screws are being turned and measures again afterwards.
+- A measurement assistant suggests defocus and exposure.
+- An HTTP interface allows control from a tablet (e.g. Touch 'N' Stars).
 
-**Testversion:** Rückmeldungen bitte über die Issues im Repository.")]
+The panel follows N.I.N.A.'s language (English or German).
+
+**Test version:** please send feedback through the issues in the repository.")]

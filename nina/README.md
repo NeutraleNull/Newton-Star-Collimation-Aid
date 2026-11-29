@@ -1,121 +1,123 @@
-# N.I.N.A.-Plugin „Newton-Kollimation“
+# N.I.N.A. plugin “Newton-Kollimation”
 
-Kollimiert einen Newton (Haupt- und Fangspiegel) anhand defokussierter Sterne im Live-Bild der Astrokamera und zeigt die nötigen Schraubendrehungen in Grad – live, während du drehst. Für **N.I.N.A. 3.2** (stabil, .NET 8).
+**English** · [Deutsch](README.de.md)
 
-> **Stand: Testversion.** Der Messkern ist gegen die JavaScript-Referenz getestet. Das Plugin lief in N.I.N.A. 3.2 unter Windows mit Simulatoren (Kamera, ASCOM-Fokussierer und -Montierung), aber noch nicht an einem echten Teleskop.
+Collimates a Newtonian (primary and secondary mirror) from defocused stars in the live image of the astro camera and shows the required screw turns in degrees – live, while you turn. For **N.I.N.A. 3.2** (stable, .NET 8).
+
+> **Status: test version.** The measurement core is tested against the JavaScript reference. The plugin ran in N.I.N.A. 3.2 on Windows with simulators (camera, ASCOM focuser and mount), but not yet on a real telescope.
 
 ## Installation
 
-**Mit automatischen Updates:** in N.I.N.A. unter **Options → General → Plugin Repositories → +** die Adresse `https://neutralenull.github.io/Newton-Star-Collimation-Aid/nina` eintragen, dann **Plugins → Available → Newton-Kollimation → Install** und N.I.N.A. neu starten. Die Quelle liefert das Manifest des neuesten Releases (`pages.yml`). N.I.N.A. zeigt neue Versionen dort mit einem Update-Knopf an.
+**With automatic updates:** in N.I.N.A., enter the address `https://neutralenull.github.io/Newton-Star-Collimation-Aid/nina` under **Options → General → Plugin Repositories → +**, then **Plugins → Available → Newton-Kollimation → Install** and restart N.I.N.A. The repository serves the manifest of the latest release (`pages.yml`). N.I.N.A. shows new versions there with an update button.
 
-**Von Hand:**
-1. ZIP `NewtonKollimation-X.Y.Z.zip` aus den [Releases](https://github.com/NeutraleNull/Newton-Star-Collimation-Aid/releases) laden.
-2. Inhalt nach `%LOCALAPPDATA%\NINA\Plugins\3.0.0\Newton-Kollimation\` entpacken.
-3. N.I.N.A. neu starten. Das Dock-Panel **Newton-Kollimation** blendet im Bildaufnahme-Reiter das Ring-Symbol links neben „Info“ ein.
+**By hand:**
+1. Download the ZIP `NewtonKollimation-X.Y.Z.zip` from the [Releases](https://github.com/NeutraleNull/Newton-Star-Collimation-Aid/releases).
+2. Extract the contents to `%LOCALAPPDATA%\NINA\Plugins\3.0.0\Newton-Kollimation\`.
+3. Restart N.I.N.A. In the Imaging tab, the ring icon to the left of “Info” shows the dock panel **Newton Collimation**.
 
-Jeder Build der CI steht zusätzlich als Artefakt bereit (Actions → CI → „Newton-Kollimation-ci-…“).
+Every CI build is also available as an artifact (Actions → CI → “Newton-Kollimation-ci-…”).
 
-Testanleitung für Beta-Tester (was prüfen, was zurückschicken): [TESTEN.md](TESTEN.md).
+Test guide for beta testers (what to check, what to send back): [TESTING.md](TESTING.md).
 
-## Einrichten (Plugins → Newton-Kollimation)
+## Setup (Plugins → Newton-Kollimation)
 
-- **Optik kommt aus N.I.N.A.:** Brennweite und Öffnungsverhältnis aus dem Profil (Teleskop), Pixelgröße aus dem Kameratreiber. Jeder Wert ist überschreibbar (0 = N.I.N.A.-Wert). Enthält das Profil die System-Brennweite mit Reducer/Korrektor, rechnet der **Korrektor-Faktor** (z. B. 0,95 oder 1,15) auf den Spiegel zurück. Ein paar Prozent Genauigkeit reichen: Fehler verändern nur die Größe der Korrektur, nicht den Zielpunkt. Das Panel zeigt die verwendeten Werte samt Quelle und warnt, wenn Standardwerte einspringen.
-- **Geometrie:** Fangspiegel-Kleinachse, Abstand Fangspiegel–Fokus (entlang Auszug), Tubus- und Auszugradius, Komakorrektor ja/nein, Kameradrehung.
-- **Schrauben:** Radius, Gewindesteigung, Lage von Schraube A (Hauptspiegel) bzw. 1 (Fangspiegel) in Grad ab Okularauszug, Drehsinn. Die Lage ist **nicht genormt**: Hauptspiegel von hinten gesehen, + = im Uhrzeigersinn; Fangspiegel von vorn gesehen, + = gegen den Uhrzeigersinn; 0° = Richtung Okularauszug. So einstellen, dass die Beschriftung im Panel zum eigenen Teleskop passt. Die Spiegelbilder im Panel zeigen den Auszug als ▼-Marke „Auszug“ auf dem gestrichelten Ring.
-- **Fokussierer:** Richtung („steigende Schritte = rausfahren“).
-- **HTTP-Schnittstelle** an/aus und Port (Standard 1890); Änderungen wirken sofort.
-- **Sprache:** Panel, Optionsseite, Statuszeilen und Tipps folgen der Sprache von N.I.N.A. (Optionen → Allgemein → Sprache): Deutsch, wenn sie deutsch ist, sonst Englisch; Zahlen mit Komma bzw. Punkt.
+- **Optics come from N.I.N.A.:** focal length and f-ratio from the profile (Telescope), pixel size from the camera driver. Every value can be overridden (0 = N.I.N.A. value). If the profile holds the system focal length with reducer/corrector, the **corrector factor** (e.g. 0.95 or 1.15) converts back to the mirror. A few percent accuracy is enough: errors change only the size of the correction, not the target point. The panel shows the values used with their source and warns when defaults are used.
+- **Geometry:** secondary minor axis, distance secondary–focus (along the focuser), tube and focuser radius, coma corrector yes/no, camera rotation.
+- **Screws:** radius, thread pitch, position of screw A (primary) or 1 (secondary) in degrees from the focuser, direction of turn. The position is **not standardised**: primary seen from behind, + = clockwise; secondary seen from the front, + = counter-clockwise; 0° = towards the focuser. Set it so that the labels in the panel match your own telescope. The mirror drawings in the panel show the focuser as a ▼ mark “Focuser” on the dashed ring.
+- **Focuser:** direction (“increasing steps = move out”).
+- **HTTP interface** on/off and port (default 1890); changes apply immediately.
+- **Language:** panel, options page, status lines and tips follow the language of N.I.N.A. (Options → General → Language): German if it is German, otherwise English; numbers with a decimal comma or point respectively.
 
-## Bedienung
+## Usage
 
-1. Sternreiches Feld anfahren (Milchstraße, offener Haufen), scharfstellen.
-2. Ablauf wählen und **Start** im Dock-Panel. Ist eine Montierung verbunden, die nicht nachführt, fragt das Plugin, ob es die Nachführung einschalten soll (Ja: einschalten und starten, Nein: nicht starten). Über die HTTP-Schnittstelle gestartet, wird stattdessen abgelehnt.
-   - **Automatisch (Vermessen → Justieren)**, Standard, braucht einen verbundenen Fokussierer. Die aktuelle Position gilt als Fokus-Null.
-     - *Herantasten:*
-       - Der Fokussierer fährt zuerst die halbe Autofokus-Schrittweite aus dem N.I.N.A.-Profil vom Fokus weg und verdoppelt, bis Donuts messbar sind.
-       - Aus der gemessenen Donut-Größe lernt das Plugin, wie viel Defokus ein Schritt bewirkt. Die Schrittweite aus dem Treiber dient nur als erste Schätzung.
-       - Sind die Donuts zu klein oder zu groß, übernimmt der Ablauf in Phase 1 selbst den Defokus-Vorschlag des Assistenten.
-     - *Phase 1 – Vermessen:* Der Fokussierer pendelt zwischen +Defokus und −Defokus (die Seite mit weniger brauchbaren Bildern zuerst). Die Phase endet, sobald beide Seiten mindestens 4 Bilder haben und C und T auf ein Viertel ihrer Toleranz bekannt sind, spätestens bei 12 Bildern je Seite. Die Fortschrittsanzeige schätzt die nötige Bildzahl aus den aktuellen Fehlern. Dabei wird die **Schattenreferenz kalibriert** (Hinweis im Panel).
-     - *Phase 2 – Justieren:* Der Fokussierer bleibt auf der Startseite (extrafokal). Jede Schraubendrehung zeigt schnell ein neues Ergebnis: einseitig gemessen, mit kalibrierter Schattenreferenz. Ist das Teleskop 3 Bilder lang ruhig, wird die andere Fokusseite nachgemessen („Teleskop ruhig: andere Fokusseite wird nachgemessen“), weil der Bildfeld-Tilt einseitig nur grob bestimmbar ist. Beim nächsten Wackeln kehrt der Fokussierer sofort zurück.
-     - **„Neu vermessen“** startet Phase 1 neu (gleicher Abstand, gleiche Seite); ein neuer Defokus (Feld oder Assistent) ebenso.
-   - **Manuell (ich fahre selbst):** Du fährst den Fokussierer; das Plugin liest die Position relativ zur Fokus-Null. „Andere Fokusseite“ spiegelt die Position durch den Fokus.
-   - **Ohne Fokussierer:** Du defokussierst von Hand. Nach 3 Bildern sagt das Band, dass du durch den Fokus auf die andere Seite drehen sollst. Das Plugin erkennt den Wechsel selbst am Bild (Parallaxe des Fangspiegelschattens, siehe `docs/methode.md`), einen Knopf braucht es nicht. Ohne Komakorrektor ist die Erkennung unsicherer: Dort gibt es den Knopf „Andere Fokusseite“ weiterhin.
-   - **Vertauschte Seiten:** Hast du zuerst nach innen statt nach außen defokussiert, oder fährt der Fokussierer bei steigenden Schritten nach innen, erkennt das die beidseitige Messung, rechnet richtig weiter und meldet es (beim Fokussierer: Option „steigende Schritte = rausfahren“ prüfen).
-3. Schrauben nach Anzeige drehen. Die **Wackelsperre** passt auf:
-   - Bilder, in denen das Teleskop wackelt (Sternfeld versetzt oder Ränder in einer gemeinsamen Richtung verschmiert), werden verworfen: „Teleskop wackelt – Bild verworfen (…)“, danach „warte auf Ruhe (n/2)“, dann „Teleskop ruhig“.
-   - Steht das Sternfeld nach der Beruhigung mehr als 6″ woanders als vorher (eine Schraube wurde gedreht), beginnt das Messfenster automatisch neu: „Bewegung erkannt – Messung neu gestartet“. Du musst nichts bestätigen, einfach drehen und warten.
-4. Der **Mess-Assistent** sagt, ob weiter rein oder raus gefahren, länger oder kürzer belichtet oder (manuell) die Fokusseite gewechselt werden soll; „Übernehmen“ setzt den Vorschlag.
+1. Slew to a rich star field (Milky Way, open cluster), focus.
+2. Choose a workflow and press **Start** in the dock panel. If a mount is connected that is not tracking, the plugin asks whether it should switch tracking on (Yes: switch on and start, No: do not start). When started via the HTTP interface, the start is refused instead.
+   - **Automatic (measure → adjust)**, the default, needs a connected focuser. The current position counts as focus zero.
+     - *Probing:*
+       - The focuser first moves half the autofocus step size from the N.I.N.A. profile away from focus and doubles it until donuts are measurable.
+       - From the measured donut size the plugin learns how much defocus one step causes. The step size from the driver serves only as a first estimate.
+       - If the donuts are too small or too large, the workflow applies the assistant's defocus suggestion itself in phase 1.
+     - *Phase 1 – Measure:* The focuser alternates between +defocus and −defocus (the side with fewer usable frames first). The phase ends as soon as both sides have at least 4 frames and C and T are known to a quarter of their tolerance, at the latest at 12 frames per side. The progress display estimates the required number of frames from the current errors. During this phase the **shadow reference is calibrated** (note in the panel).
+     - *Phase 2 – Adjust:* The focuser stays on the start side (extrafocal). Every screw turn quickly shows a new result: measured on one side, with the calibrated shadow reference. If the telescope is steady for 3 frames, the other focus side is measured again (“telescope calm: measuring the other focus side again”), because the field tilt can only be roughly determined from one side. At the next shake the focuser returns immediately.
+     - **“Measure again”** restarts phase 1 (same distance, same side); so does a new defocus (field or assistant).
+   - **Manual (I move the focuser):** You move the focuser; the plugin reads the position relative to focus zero. “Other focus side” mirrors the position through focus.
+   - **Without a focuser:** You defocus by hand. After 3 frames the banner tells you to turn through focus to the other side. The plugin detects the change itself from the image (parallax of the secondary shadow, see `docs/method.md`); no button is needed. Without a coma corrector the detection is less reliable: there the “Other focus side” button is still available.
+   - **Swapped sides:** If you defocused inwards instead of outwards first, or the focuser moves inwards with increasing steps, the two-sided measurement detects this, continues with the correct calculation and reports it (with a focuser: check the option “increasing steps = move out”).
+3. Turn the screws as shown. The **shake protection** watches out:
+   - Frames in which the telescope shakes (star field shifted or edges smeared in a common direction) are discarded: “Telescope shaking – frame discarded (…)”, then “waiting to settle (n/2)”, then “Telescope steady”.
+   - If, after settling, the star field is more than 6″ away from where it was before (a screw was turned), the measurement window restarts automatically: “Movement detected – measurement restarted”. You do not need to confirm anything, just turn and wait.
+4. The **measurement assistant** says whether to move further in or out, expose longer or shorter, or (manual) change the focus side; “Apply” sets the suggestion.
 
-**Das Panel** zeigt beim Justieren nur das Nötige:
-- **Oben:** die vier Schritte (Vorbereiten, Vermessen, Justieren, Bestätigen) und darunter **ein Band**, das sagt, was jetzt zu tun ist:
-  - **amber:** du bist dran (Start, auf die andere Fokusseite drehen, Schrauben drehen),
-  - **grau:** nicht anfassen, das Plugin misst (mit Fortschritt),
-  - **grün:** fertig, beide Spiegel in Toleranz.
-- Darunter klein: Bildnummer, was gerade passiert (belichten, Fokussierer fährt, auswerten) und der Zustand der Wackelsperre.
-- **Haupt- und Fangspiegel nebeneinander:** jeweils „✓ In Toleranz“ oder „Drehen:“ mit Kippteller (Auszugs-Marke) und Schraubenliste (Grad, Richtung, Unsicherheit).
-- **Assistent:** nur die Tipps mit Handlungsbedarf.
-- **„Details“** (eingeklappt): Vorschau mit Donut-Fits, Achsversatz C und Bildfeld-Tilt T mit Toleranz, Restkoma des Korrektors, Bildfeldwölbung, Messmodus, Optikwerte und alle Tipps.
+**The panel** shows only what is needed while adjusting:
+- **Top:** the four steps (Prepare, Measure, Adjust, Confirm) and below them **a banner** that says what to do now:
+  - **amber:** your turn (start, turn to the other focus side, turn screws),
+  - **grey:** don't touch, the plugin is measuring (with progress),
+  - **green:** done, both mirrors within tolerance.
+- Below, in small print: frame number, what is happening right now (exposing, focuser moving, analysing) and the state of the shake protection.
+- **Primary and secondary side by side:** each with “✓ Within tolerance” or the deviation as a multiple of the tolerance (e.g. “0.62 mm · 1.4× tolerance”), plus tilt plate (focuser mark) and screw list (degrees, direction, uncertainty).
+- **Assistant:** only the tips that need action.
+- **“Details”** (collapsed): preview with donut fits, axis offset C and field tilt T with tolerance, residual coma of the corrector, field curvature, measurement mode, optics values and all tips.
 
-## HTTP-Schnittstelle (Touch 'N' Stars, Tablet, Browser)
+## HTTP interface (Touch 'N' Stars, tablet, browser)
 
-Eigener kleiner Server auf Port **1890** (ohne Abhängigkeiten und URL-Reservierung, mit CORS, abschaltbar). Beim ersten Start fragt die Windows-Firewall eventuell nach einer Freigabe.
+A small server of its own on port **1890** (no dependencies and no URL reservation, with CORS, can be switched off). On the first start the Windows firewall may ask for permission.
 
-| Methode | Pfad | Zweck |
+| Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/collimation/info` | Name, Plugin- und API-Version (`apiVersion` 2) |
-| GET | `/api/collimation/status?lang=de\|en` | letztes Messergebnis (JSON); Texte in `lang`, ohne Angabe in der Plugin-Sprache |
-| GET | `/api/collimation/events?lang=de\|en` | Server-Sent Events, je Bild sowie bei Start/Stopp ein `result` (gleicher Inhalt wie `status`) |
-| GET | `/api/collimation/preview.png` | Vorschau mit Donut-Fits |
-| GET / POST | `/api/collimation/settings` | `defocusMM`, `exposureSeconds`, `workflow` (0 automatisch, 1 manuell; alter Name `focusPlan` wird weiter angenommen und gemeldet), `binning`, `manualDefocusMM`, `focalLengthOverride`, `fRatioOverride`, `pixelSizeOverride` (0 = N.I.N.A.), `correctorFactor` |
-| POST | `/api/collimation/start`, `stop`, `reset`, `flip` | Messung steuern; `reset` verwirft das Messfenster (sonst erkennt die Wackelsperre Drehungen selbst); `flip` nur im manuellen Ablauf wirksam |
-| POST | `/api/collimation/remeasure` | „Neu vermessen“: Phase 1 des automatischen Ablaufs neu starten |
-| POST | `/api/collimation/tip/{index}` | Vorschlag des Assistenten übernehmen |
+| GET | `/api/collimation/info` | Name, plugin and API version (`apiVersion` 2) |
+| GET | `/api/collimation/status?lang=de\|en` | last measurement result (JSON); texts in `lang`, without it in the plugin language |
+| GET | `/api/collimation/events?lang=de\|en` | Server-Sent Events, a `result` per frame and on start/stop (same content as `status`) |
+| GET | `/api/collimation/preview.png` | Preview with donut fits |
+| GET / POST | `/api/collimation/settings` | `defocusMM`, `exposureSeconds`, `workflow` (0 automatic, 1 manual; the old name `focusPlan` is still accepted and reported), `binning`, `manualDefocusMM`, `focalLengthOverride`, `fRatioOverride`, `pixelSizeOverride` (0 = N.I.N.A.), `correctorFactor` |
+| POST | `/api/collimation/start`, `stop`, `reset`, `flip` | Control the measurement; `reset` discards the measurement window (otherwise the shake protection detects turns itself); `flip` only has an effect in the manual workflow |
+| POST | `/api/collimation/remeasure` | “Measure again”: restart phase 1 of the automatic workflow |
+| POST | `/api/collimation/tip/{index}` | Apply the assistant's suggestion |
 
-Wichtige Felder in `status`:
+Important fields in `status`:
 
-| Feld | Inhalt |
+| Field | Content |
 |---|---|
-| `comaFreePointMM {u,v,eu,ev,length}`, `toleranceMM` | Achsversatz C (Hauptspiegel) und Toleranz |
-| `focalPlaneTiltMrad {u,v,eu,ev,length}`, `toleranceMrad` | Bildfeld-Tilt T (Fangspiegel) |
-| `measMode`, `calibrationUsed` | `both` / `two` / `single`; ob die einseitige Messung die kalibrierte Schattenreferenz benutzt hat |
-| `corrector {residualComa, residualComaErr, cornerDefocusUm}` | Restkoma des Korrektors, Bildfeldwölbung |
-| `optics {focalLengthMM, fRatio, apertureMM, pixelSizeUm, …Source, usesDefaults}` | verwendete Optikwerte und Quelle |
-| `stats {donuts, blobs, saturated, medianRadiusPx, ringSNR, edgeWidthPx, edgeSmearPx}` | Bildstatistik (Randbreite und gemeinsame Verschmierung für die Wackelsperre) |
-| `stability {state, settled, needed, shiftArcsec, reason, reset, accepted, recentReset}` | `state` = `stable`/`disturbed`/`settling`; `reason` = `shift`/`smear`/`null`; `reset` = in diesem Bild neu gestartet, `recentReset` = in den letzten Bildern |
-| `workflow {mode, phase, progress {done,total}, refining, calibrated, calErr, distanceMM, home}` | `mode` = `auto`/`manual`; `phase` = `measure`/`adjust`/`null`; `progress` nur in Phase 1 |
+| `comaFreePointMM {u,v,eu,ev,length}`, `toleranceMM` | Axis offset C (primary) and tolerance |
+| `focalPlaneTiltMrad {u,v,eu,ev,length}`, `toleranceMrad` | Field tilt T (secondary) |
+| `measMode`, `calibrationUsed` | `both` / `two` / `single`; whether the one-sided measurement used the calibrated shadow reference |
+| `corrector {residualComa, residualComaErr, cornerDefocusUm}` | Residual coma of the corrector, field curvature |
+| `optics {focalLengthMM, fRatio, apertureMM, pixelSizeUm, …Source, usesDefaults}` | Optics values used and their source |
+| `stats {donuts, blobs, saturated, medianRadiusPx, ringSNR, edgeWidthPx, edgeSmearPx}` | Image statistics (edge width and common smear for the shake protection) |
+| `stability {state, settled, needed, shiftArcsec, reason, reset, accepted, recentReset}` | `state` = `stable`/`disturbed`/`settling`; `reason` = `shift`/`smear`/`null`; `reset` = restarted in this frame, `recentReset` = in the last frames |
+| `workflow {mode, phase, progress {done,total}, refining, calibrated, calErr, distanceMM, home}` | `mode` = `auto`/`manual`; `phase` = `measure`/`adjust`/`null`; `progress` only in phase 1 |
 | `advice.primary[]`, `advice.secondary[]` | `{label, deg, errDeg, turns, mm, quiet}` |
-| `tips[]` | `{index, id, area, level, params, text, actionLabel}`; `id` stabil (z. B. `focus.tooSmall`, `meas.singleCal`), `params` vorformatiert in `lang` (plus `outwards` als Wahrheitswert), `area` bleibt der deutsche Code (`Fokus`, `Messung`, `Belichtung`, `Sternfeld`, `Seeing`), `actionLabel` = Knopftext oder `null` |
+| `tips[]` | `{index, id, area, level, params, text, actionLabel}`; `id` stable (e.g. `focus.tooSmall`, `meas.singleCal`), `params` preformatted in `lang` (plus `outwards` as a boolean), `area` stays the German code (`Fokus`, `Messung`, `Belichtung`, `Sternfeld`, `Seeing`), `actionLabel` = button text or `null` |
 
-### Advanced API und Message-Broker
+### Advanced API and message broker
 
-- **N.I.N.A. Advanced API** ([ninaAPI](https://github.com/christian-photo/ninaAPI)): Ist das Plugin installiert und sein Server aktiv, sendet Newton-Kollimation je ausgewertetem Bild das WebSocket-Ereignis `NEWTON-COLLIMATION-RESULT` (über `/v2/socket`, wie die eigenen Ereignisse der Advanced API: `Response = {Event, FrameNo, Running, FocusMM, MeasMode, ComaFreePointMM, AxisOffsetMM, ToleranceMM, FieldTiltMrad, FieldTiltLengthMrad, ToleranceMrad, Stability, StabilityReason, MeasurementRestarted, Workflow, Phase, Refining, Calibrated, PrimaryDeg[], SecondaryDeg[], PrimaryLabels[], SecondaryLabels[]}`).
-  - Angebunden per Reflection, ohne Abhängigkeit: `ninaAPI.WebService.V2.WebSocketV2.SendEvent(HttpResponse)` mit `ninaAPI.Utility.HttpResponse { Type = "Socket", Response = Hashtable }`; `IsAvailable` wird vorher abgefragt. Nicht `SendAndAddEvent` (das hängt jedes Ereignis an eine unbegrenzte Historie).
-  - Höchstens ein Ereignis je Bild, nie zwei gleichzeitig unterwegs, außerhalb des UI-Threads. Jeder Fehler wird einmal geloggt und schaltet die Brücke ab; ohne Advanced API passiert nichts (erneute Suche einmal pro Minute).
-  - **Geprüft:** Typ- und Membernamen gegen den Quelltext (main, Stand 28.11.2026). **Nicht geprüft:** mit laufender Advanced API in N.I.N.A.
-- **N.I.N.A.-Message-Broker** (`IMessageBroker`, NINA.Plugin 3.2): dasselbe kompakte Ergebnis (ohne `Event`) unter dem Thema `NewtonCollimation_Result`, falls N.I.N.A. den Broker bereitstellt (optionaler MEF-Import). Nicht in N.I.N.A. geprüft.
+- **N.I.N.A. Advanced API** ([ninaAPI](https://github.com/christian-photo/ninaAPI)): If that plugin is installed and its server is active, Newton-Kollimation sends the WebSocket event `NEWTON-COLLIMATION-RESULT` for each analysed frame (via `/v2/socket`, like the Advanced API's own events: `Response = {Event, FrameNo, Running, FocusMM, MeasMode, ComaFreePointMM, AxisOffsetMM, ToleranceMM, FieldTiltMrad, FieldTiltLengthMrad, ToleranceMrad, Stability, StabilityReason, MeasurementRestarted, Workflow, Phase, Refining, Calibrated, PrimaryDeg[], SecondaryDeg[], PrimaryLabels[], SecondaryLabels[]}`).
+  - Connected via reflection, without a dependency: `ninaAPI.WebService.V2.WebSocketV2.SendEvent(HttpResponse)` with `ninaAPI.Utility.HttpResponse { Type = "Socket", Response = Hashtable }`; `IsAvailable` is queried first. Not `SendAndAddEvent` (that appends every event to an unbounded history).
+  - At most one event per frame, never two in flight at the same time, outside the UI thread. Any error is logged once and switches the bridge off; without the Advanced API nothing happens (new search once per minute).
+  - **Checked:** type and member names against the source code (main, as of 2026-11-28). **Not checked:** with the Advanced API running in N.I.N.A.
+- **N.I.N.A. message broker** (`IMessageBroker`, NINA.Plugin 3.2): the same compact result (without `Event`) under the topic `NewtonCollimation_Result`, if N.I.N.A. provides the broker (optional MEF import). Not checked in N.I.N.A.
 
-## Entwicklung
+## Development
 
-| Projekt | Inhalt |
+| Project | Contents |
 |---|---|
-| `src/CollimationNewt.Core` | Messkern ohne N.I.N.A.-Abhängigkeit (net8.0): Optikmodell, Donut-Analyse (inkl. Randbreite), Feldmodelle, Solver (inkl. Schattenkalibrierung), Wackelsperre (`Stability/`), Assistent (DE/EN), `CollimationSession`, `CollimationWorkflow`, Auflösung der Optikwerte, HTTP-Server mit Routen und Status-JSON (`Http/`) |
-| `src/CollimationNewt.Plugin` | Plugin (net8.0-windows, WPF): Manifest, Dock-Panel mit Messschleife, Texte DE/EN (`Strings.cs`), Einstellungen pro Profil, Anbindung des HTTP-Servers, Advanced-API-Brücke und Message-Broker (`Api/`) |
-| `tests/CollimationNewt.Core.Tests` | xUnit: Kreuzvergleich mit der JS-Referenz, Randfälle, Optikwerte |
-| `touch-n-stars/` | Plugin-Seite für Touch 'N' Stars, siehe [touch-n-stars/README.md](touch-n-stars/README.md) |
+| `src/CollimationNewt.Core` | Measurement core without N.I.N.A. dependency (net8.0): optics model, donut analysis (incl. edge width), field models, solver (incl. shadow calibration), shake protection (`Stability/`), assistant (DE/EN), `CollimationSession`, `CollimationWorkflow`, resolution of the optics values, HTTP server with routes and status JSON (`Http/`) |
+| `src/CollimationNewt.Plugin` | Plugin (net8.0-windows, WPF): manifest, dock panel with measurement loop, texts DE/EN (`Strings.cs`), settings per profile, HTTP server binding, Advanced API bridge and message broker (`Api/`) |
+| `tests/CollimationNewt.Core.Tests` | xUnit: cross-check against the JS reference, edge cases, optics values |
+| `touch-n-stars/` | Plugin page for Touch 'N' Stars, see [touch-n-stars/README.md](touch-n-stars/README.md) |
 
-Bauen (Linux oder Windows, .NET 10 SDK; WPF wird dank `EnableWindowsTargeting` auch unter Linux kompiliert). Das Ergebnis liegt in `dist/Newton-Kollimation/` – nur die eigenen Assemblies:
+Build (Linux or Windows, .NET 10 SDK; thanks to `EnableWindowsTargeting`, WPF also compiles on Linux). The output goes to `dist/Newton-Kollimation/` – only the plugin's own assemblies:
 
 ```bash
 dotnet build -c Release
 ```
 
-Unter Windows direkt in N.I.N.A. installieren:
+On Windows, install directly into N.I.N.A.:
 
 ```bash
 dotnet build -c Release -p:InstallToNina=true
 ```
 
-Tests – zuerst die Testbilder aus der JS-Referenz erzeugen (ca. 15 s), dann testen:
+Tests – first generate the test images from the JS reference (about 15 s), then test:
 
 ```bash
 node ../experiments/09_export_fixtures.mjs
@@ -125,26 +127,26 @@ node ../experiments/09_export_fixtures.mjs
 dotnet test -c Release
 ```
 
-Geprüft werden (77 Tests):
+The tests check (77 tests):
 
-- das Optikmodell (C, H, T, Parallaxen- und Jacobi-Matrix identisch zu JS);
-- die Messpipeline für alle drei Messpläne gegen die JS-Ergebnisse (`measure()` aus `core/session.js`): gleiche Donut-Anzahl, C auf 0,01 mm, T auf 0,03 mrad, eC und eT auf 5 %, C innerhalb der Toleranz zur Wahrheit;
-- die Wackelsperre (ruhige Folge, verschmiertes Bild, Feldsprung mit Neustart, Feldversatz mit fehlenden/zusätzlichen Sternen, echte Bilder mit verschobenem Feld);
-- die Schattenkalibrierung (synthetisch und mit beiden Fokusseiten der Testbilder, danach einseitig kalibriert innerhalb der Toleranz);
-- der Ablauf (Pendeln in Phase 1, adaptives Ende, Phase 2 mit Nachmessen, Neu vermessen, neuer Abstand);
-- der Assistent (stabile IDs, DE/EN mit Komma bzw. Punkt, `meas.singleCal`, Rundung wie JS `toFixed`);
-- Randfälle (leerer Himmel, Aufnahme im Fokus, flacher Hintergrund, Sättigung), Schraubenumrechnung, Optikwerte;
-- HTTP-Parser und -Antworten sowie der Server über eine echte Loopback-Verbindung (`?lang=en`, `remeasure`, `workflow`/`focusPlan`, Tipps, SSE je Sprache).
+- the optics model (C, H, T, parallax and Jacobian matrix identical to JS);
+- the measurement pipeline for all three measurement plans against the JS results (`measure()` from `core/session.js`): same donut count, C to 0.01 mm, T to 0.03 mrad, eC and eT to 5 %, C within tolerance of the truth;
+- the shake protection (steady sequence, smeared frame, field jump with restart, field shift with missing/extra stars, real images with a shifted field);
+- the shadow calibration (synthetic and with both focus sides of the test images, then one-sided calibrated within tolerance);
+- the workflow (alternating in phase 1, adaptive end, phase 2 with re-measuring, Measure again, new distance);
+- the assistant (stable IDs, DE/EN with decimal comma or point, `meas.singleCal`, rounding like JS `toFixed`);
+- edge cases (empty sky, frame in focus, flat background, saturation), screw conversion, optics values;
+- HTTP parser and responses, and the server over a real loopback connection (`?lang=en`, `remeasure`, `workflow`/`focusPlan`, tips, SSE per language).
 
-Releases baut `.github/workflows/release.yml`: Tag `vX.Y.Z` pushen oder den Workflow mit Version starten. Die Version wird per `-p:Version=X.Y.Z` eingesetzt; das Release enthält das ZIP und `manifest.json` für das [N.I.N.A.-Plugin-Verzeichnis](https://github.com/isbeorn/nina.plugin.manifests) (Metadaten aus `Properties/AssemblyInfo.cs`).
+Releases are built by `.github/workflows/release.yml`: push a tag `vX.Y.Z` or start the workflow with a version. The version is set via `-p:Version=X.Y.Z`; the release contains the ZIP and `manifest.json` for the [N.I.N.A. plugin directory](https://github.com/isbeorn/nina.plugin.manifests) (metadata from `Properties/AssemblyInfo.cs`).
 
-Für N.I.N.A. 3.3 (Nightly, .NET 10): in `Directory.Build.props` `NinaPackageVersion` auf `3.3.0.1060-nightly` setzen und im Plugin-Projekt `net10.0-windows` eintragen.
+For N.I.N.A. 3.3 (nightly, .NET 10): set `NinaPackageVersion` in `Directory.Build.props` to `3.3.0.1060-nightly` and enter `net10.0-windows` in the plugin project.
 
-## Offene Punkte
+## Open items
 
-- **Test mit echter Hardware unter Windows:** Messschleife mit echter Kamera und Fokussierer (beide Phasen, Nachmessen, Rückfahrt in den Fokus), deutsche Oberfläche, Firewall-Freigabe für Port 1890. Mit Simulatoren geprüft sind: Dock-Panel und Optionsseite, Messschleife, automatischer Ablauf mit ASCOM-Fokussierer, Seitenerkennung ohne Fokussierer, Nachführ-Abfrage sowie Installation und Update über eine eigene Plugin-Quelle.
-- **Validierung an echten Daten:** intra-/extrafokale FITS-Serien vom eigenen Newton (siehe `../docs/methode.md`); Schwellen der Wackelsperre (3″/6″, 0,3 px) an echten Montierungen prüfen.
-- **Fokussierer-Spiel (Backlash)** beim automatischen Pendeln: ggf. immer aus derselben Richtung anfahren.
-- **Kamera-Orientierung und Drehsinn** per Kalibrierdrehung lernen statt sie einzugeben.
-- **Advanced API und Message-Broker** mit laufendem N.I.N.A. prüfen (Ereignis kommt an, kein Fehler im Log).
-- **Sicherheit:** Die HTTP-Schnittstelle hat keine Authentifizierung – jeder im LAN (auch eine Webseite in einem Browser im LAN) kann eine Messung starten und den Fokussierer bewegen. Bei Bedarf Origin-Prüfung oder Token nachrüsten; sonst die Schnittstelle abschalten, wenn sie nicht gebraucht wird.
+- **Test with real hardware on Windows:** measurement loop with a real camera and focuser (both phases, re-measuring, return to focus), firewall permission for port 1890. Checked with simulators: dock panel and options page in English and German, measurement loop, automatic workflow with an ASCOM focuser, side detection without a focuser, tracking prompt, and installation and update via the project's own plugin repository (also from the published address and release).
+- **Validation on real data:** intra-/extrafocal FITS series from your own Newtonian (see `../docs/method.md`); check the shake protection thresholds (3″/6″, 0.3 px) on real mounts.
+- **Focuser backlash** during automatic alternating: if needed, always approach from the same direction.
+- Learn **camera orientation and direction of turn** from a calibration turn instead of entering them.
+- Check the **Advanced API and message broker** with N.I.N.A. running (event arrives, no error in the log).
+- **Security:** The HTTP interface has no authentication – anyone on the LAN (including a web page in a browser on the LAN) can start a measurement and move the focuser. If needed, add an origin check or a token; otherwise switch the interface off when it is not needed.
