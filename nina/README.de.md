@@ -32,7 +32,7 @@ Testanleitung für Beta-Tester (was prüfen, was zurückschicken): [TESTEN.md](T
 ## Bedienung
 
 1. Sternreiches Feld anfahren (Milchstraße, offener Haufen), scharfstellen.
-2. Ablauf wählen und **Start** im Dock-Panel. Ist eine Montierung verbunden, die nicht nachführt, fragt das Plugin, ob es die Nachführung einschalten soll (Ja: einschalten und starten, Nein: nicht starten). Über die HTTP-Schnittstelle gestartet, wird stattdessen abgelehnt.
+2. Ablauf wählen und **Start** im Dock-Panel. Jeder Start beginnt eine neue Messung; die kalibrierte Schattenreferenz bleibt erhalten. Ist eine Montierung verbunden, die nicht nachführt, fragt das Plugin, ob es die Nachführung einschalten soll (Ja: einschalten und starten, Nein: nicht starten). Über die HTTP-Schnittstelle gestartet, wird stattdessen abgelehnt.
    - **Automatisch (Vermessen → Justieren)**, Standard, braucht einen verbundenen Fokussierer. Die aktuelle Position gilt als Fokus-Null.
      - *Herantasten:*
        - Der Fokussierer fährt zuerst die halbe Autofokus-Schrittweite aus dem N.I.N.A.-Profil vom Fokus weg und verdoppelt, bis Donuts messbar sind.

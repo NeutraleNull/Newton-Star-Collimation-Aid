@@ -409,12 +409,15 @@ public class CollimationVM : DockableVM {
         // step size learned in an earlier run: go straight to ±defocus, the first frame confirms it
         if (Settings.LearnedStepUm > 0) _stepCal.Seed(Settings.LearnedStepUm);
         _probeFailNotified = false; _autoDefocusChanges = 0; _binningClampNotified = false;
-        // a new run in the automatic workflow is a new measurement: phase 1 around the (new) focus position
         bool auto = hasFocuser && Settings.Workflow == 0;
         // distance = the defocus setting; home side = extrafocal (the run starts in focus)
         _workflow = new CollimationWorkflow(auto ? WorkflowMode.Auto : WorkflowMode.Manual);
         _workflow.Start(hasFocuser ? Settings.DefocusMM : Settings.ManualDefocusMM);
-        if (auto) _session?.Reset();
+        // every run is a new measurement (automatic: phase 1 around the new focus position). Frames of an earlier run
+        // may show another collimation state, and the shake protection would compare against them: without this,
+        // a manual run after Stop/Start fitted old frames of one side with new ones of the other. The shadow
+        // calibration stays: it describes the model error, not the screws.
+        _session?.Reset();
         _remeasureRequested = false; _distanceChanged = false;
         RefreshWorkflowState();
         // the automatic plan moves the focuser away from best focus: put it back when the loop ends,

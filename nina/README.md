@@ -32,7 +32,7 @@ Test guide for beta testers (what to check, what to send back): [TESTING.md](TES
 ## Usage
 
 1. Slew to a rich star field (Milky Way, open cluster), focus.
-2. Choose a workflow and press **Start** in the dock panel. If a mount is connected that is not tracking, the plugin asks whether it should switch tracking on (Yes: switch on and start, No: do not start). When started via the HTTP interface, the start is refused instead.
+2. Choose a workflow and press **Start** in the dock panel. Every start begins a new measurement; the calibrated shadow reference is kept. If a mount is connected that is not tracking, the plugin asks whether it should switch tracking on (Yes: switch on and start, No: do not start). When started via the HTTP interface, the start is refused instead.
    - **Automatic (measure → adjust)**, the default, needs a connected focuser. The current position counts as focus zero.
      - *Probing:*
        - The focuser first moves half the autofocus step size from the N.I.N.A. profile away from focus and doubles it until donuts are measurable.
