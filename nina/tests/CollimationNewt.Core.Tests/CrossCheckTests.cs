@@ -40,18 +40,18 @@ public class CrossCheckTests {
             foreach (var item in f.GetProperty("optics").GetProperty(key).EnumerateArray()) {
                 var t = new Newtonian(sc, State(item.GetProperty("state"))).ComputeTruth();
                 var js = item.GetProperty("truth");
-                Near(Arr(js.GetProperty("C")), t.C, 1e-6, $"{key} C");
-                Near(Arr(js.GetProperty("H")), t.H, 1e-6, $"{key} H");
-                Near(Arr(js.GetProperty("T")), t.T, 1e-8, $"{key} T");
+                Near(Arr(js.GetProperty("C")), t.C.ToArray(), 1e-6, $"{key} C");
+                Near(Arr(js.GetProperty("H")), t.H.ToArray(), 1e-6, $"{key} H");
+                Near(Arr(js.GetProperty("T")), t.T.ToArray(), 1e-8, $"{key} T");
             }
         }
         var scf = Scope(f.GetProperty("scope"));
-        Near(Arr(f.GetProperty("optics").GetProperty("theoryG")), FieldFit.TheoryG(scf), 1e-9, "theoryG");
-        Near(Arr(f.GetProperty("optics").GetProperty("kC")), CollimationSolver.DonutComaK(scf), 1e-12, "kC");
+        Near(Arr(f.GetProperty("optics").GetProperty("theoryG")), FieldFit.TheoryG(scf).ToArray(), 1e-9, "theoryG");
+        Near(Arr(f.GetProperty("optics").GetProperty("kC")), CollimationSolver.DonutComaK(scf).ToArray(), 1e-12, "kC");
         var j = CollimationSolver.Jacobian(scf);
         foreach (var col in f.GetProperty("optics").GetProperty("jacobianFast").EnumerateObject()) {
-            Near(Arr(col.Value.GetProperty("C")), j.Cols[col.Name].C, 1e-3, "J C " + col.Name);
-            Near(Arr(col.Value.GetProperty("T")), j.Cols[col.Name].T, 1e-5, "J T " + col.Name);
+            Near(Arr(col.Value.GetProperty("C")), j.Cols[col.Name].C.ToArray(), 1e-3, "J C " + col.Name);
+            Near(Arr(col.Value.GetProperty("T")), j.Cols[col.Name].T.ToArray(), 1e-5, "J T " + col.Name);
         }
     }
 

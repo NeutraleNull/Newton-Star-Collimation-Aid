@@ -55,6 +55,7 @@ Exakter Raytracer, 200/1000 mm, Fangspiegel 58 mm, Fokus 230 mm neben der Tubusa
 ## 3. Feldmodelle und Messmodi (`core/fieldfit.js`, `core/session.js`)
 
 **Lochversatz:** `h = σ·(R/a)·(G·q + g₀) + β·k·q + c₀`, σ = ±1 für extra/intra.
+- Im Code (`core/fieldfit.js`, `FieldFit.cs`) tragen die Symbole Namen: σ `side`, R/a der Donut-Maßstab (donut scale), G `parallax`, g₀ `shadowOffset`, K `comaGradient`, c₀ `comaOffset`, d₀ (eine Seite) `combinedOffset`.
 - Der σ-ungerade Teil ist die Schattenparallaxe: **H = −G⁻¹g₀**.
 - Der σ-gerade konstante Teil ist die Koma: **C = c₀/k** mit `k = 1,02 · 3(1−ε²)/(16N²)`. Der Faktor 3 statt 2 entsteht, weil ein Kreisfit an den koma-verzerrten Rand 3·C_s sieht. Die 1,02 sind die Simulator-Kalibrierung; der Wert ist stabil über 0,5–4″ Seeing und 1–2,5 mm Defokus.
 - Der radiale Gradient β ist die Restkoma eines CC im falschen Abstand.

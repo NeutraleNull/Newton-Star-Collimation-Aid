@@ -53,7 +53,7 @@ for (let t = 0; t < trials; t++) {
     fid++; time += exp + overhead;
     if (fid % 2 === 0 && time >= budgets[bi] - 1e-9) {
       // isoK=0: without the radial coma term of a corrector at the wrong distance
-      const m = measure(samples, model, { holeFit: isoK ? { isoK: true } : { fixK: [0, 0, 0, 0] } });
+      const m = measure(samples, model, { holeFit: isoK ? { radialComaOnly: true } : { fixedComaGradient: [0, 0, 0, 0] } });
       if (m) {
         const { C, T } = m.meas, e = m.est, sf = { T, curv: m.meas.curv };
         const after = new Newtonian(sc, { ...mis, pTiltX: mis.pTiltX - e.est.pTiltX, pTiltY: mis.pTiltY - e.est.pTiltY, sTiltX: mis.sTiltX - e.est.sTiltX, sTiltY: mis.sTiltY - e.est.sTiltY }).truth();

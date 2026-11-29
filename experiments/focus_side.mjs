@@ -27,11 +27,11 @@ for (const scopeKey of ['f5', 'f375']) for (const [cc, backfocus] of [[true, 0],
       const fr = r.render(e.stars, e.atm, { seed: 1000 + e.frameNo++, expTime: e.exp, scintillation: false });
       return donutSamples(analyseFrame(fr), { id: e.frameNo, focus: label }, { pixMM: r.scope.pixMM });
     };
-    const refs = [1.5, 1.5, 1.5].map((f) => ({ ...holeSlope(frame(f), model), sigma: 1 }));
+    const refs = [1.5, 1.5, 1.5].map((f) => ({ ...holeSlope(frame(f), model), side: 1 }));
     const opts = cc ? {} : { maxRhoRatio: 1.35 };
     for (const sgn of [1, -1]) for (const d of TESTS) {
       const s = holeSlope(frame(sgn * d), model);
-      const r = s && readFocusSide(s, refs, model.G, opts);
+      const r = s && readFocusSide(s, refs, model.parallax, opts);
       const k = !r || r.side === 0 ? 'undecided' : r.side === sgn ? 'right' : 'wrong';
       tally[k]++;
       tally.scores.push(`${(sgn * d).toFixed(1)}:${r ? r.score.toFixed(2) : '-'}±${r ? r.err.toFixed(2) : '-'}`);
@@ -40,9 +40,9 @@ for (const scopeKey of ['f5', 'f375']) for (const [cc, backfocus] of [[true, 0],
     const both = [1.5, -1.5, 1.5, -1.5, 1.5, -1.5];
     const S = both.map((f) => ({ f, s: frame(f) }));
     for (const swap of [1, -1]) {
-      const samples = S.flatMap(({ s }) => s.map((x) => ({ ...x, sigma: x.sigma * swap })));
-      const hf = fitHoleField(samples, model, { isoK: cc });
-      const o = hf ? focusOrientation(hf.G, model.G) : NaN;
+      const samples = S.flatMap(({ s }) => s.map((x) => ({ ...x, side: x.side * swap })));
+      const hf = fitHoleField(samples, model, { radialComaOnly: cc });
+      const o = hf ? focusOrientation(hf.parallax, model.parallax) : NaN;
       tally.orientN++;
       if (Math.sign(o) === swap && Math.abs(o) > 0.5) tally.orientOk++;
       tally.scores.push(`orient(${swap > 0 ? 'right' : 'swapped'}):${o.toFixed(2)}`);

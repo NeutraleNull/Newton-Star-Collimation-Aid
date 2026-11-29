@@ -1,6 +1,15 @@
 // Port of core/optics.js: exact 3D ray tracer of a Newtonian with misalignments.
 // Used in the plugin for the model Jacobian, the shadow parallax matrix and tolerances.
 //
+// How it works: a star is a bundle of parallel rays. Each ray is followed through the telescope:
+//   1. past the spider, the secondary holder and the back of the secondary (these block it: the "obstruction"),
+//   2. to the primary (a paraboloid) and reflected there,
+//   3. to the secondary (a flat ellipse at 45°) and reflected there,
+//   4. through the focuser tube (which can clip it: "vignetting"),
+//   5. to the sensor plane, where its position (mm) and slope are recorded.
+// Tilting a mirror or the camera changes where the rays land; comparing that with the aligned telescope gives
+// the model the solver needs ("which screw moves what").
+//
 // Telescope frame (mm): z = tube axis (primary vertex at origin, sky +z), x = towards the focuser.
 // Sensor frame: e_u = +y, e_v = +z for camRot = 0. Pixel: col = W/2 + u/pix, row = H/2 - v/pix.
 namespace CollimationNewt.Core.Optics;
@@ -73,26 +82,57 @@ public sealed record MisalignState {
     };
 }
 
+/// <summary>Pupil sample points (mm on the primary) that rays of a star are traced from.</summary>
 public sealed record Pupil(double[] X, double[] Y) { public int N => X.Length; }
 
-public sealed record StarTrace(double[] U, double[] V, double[] SU, double[] SV, bool[] Ok, double[] Chief);
+/// <summary>Where the rays of one star land on the sensor: positions U, V (mm), slopes SU, SV (mm per mm of focus
+/// shift, i.e. how the point moves when the sensor moves), Ok = the ray got through; Chief = image of the star
+/// through the primary's vertex.</summary>
+public sealed record StarTrace(double[] U, double[] V, double[] SU, double[] SV, bool[] Ok, Vec2 Chief);
 
-public sealed record Truth(double[] C, double[] H, double[] T, double Focus0, double Curv);
+/// <summary>What the telescope's misalignment does to the image, from the exact ray trace:
+/// C = coma-free point (where the primary's axis meets the sensor, mm), H = point where the secondary's shadow sits
+/// centred in the donut (mm), T = tilt of the best-focus surface against the sensor (rad, per axis),
+/// Focus0 = best focus at the field centre (mm), Curv = field curvature (mm of focus per mm² of field).</summary>
+public sealed record Truth(Vec2 C, Vec2 H, Vec2 T, double Focus0, double Curv);
+
+/// <summary>Where a ray meets the sensor: position (mm) and slope (change of position per mm of sensor shift).</summary>
+public readonly record struct SensorHit(Vec2 Position, Vec2 Slope);
+
+/// <summary>Which obstacles a ray is checked against.</summary>
+[Flags]
+public enum RayChecks {
+    None = 0,
+    /// <summary>Spider, secondary holder and the back of the secondary, on the way in.</summary>
+    Obstruction = 1,
+    /// <summary>Rim of the primary, outline of the secondary, focuser tube.</summary>
+    Vignetting = 2,
+    All = Obstruction | Vignetting,
+}
+
+/// <summary>What happened to a ray.</summary>
+public enum RayFate { Sensor = 0, Obstructed = 1, MissedPrimary = 2, MissedSecondary = 3, ClippedByFocuser = 4 }
 
 public sealed class Newtonian {
     public ScopeConfig Sc { get; }
     public MisalignState St { get; }
 
-    double[] _rp, _pPiv;
-    public double[] PVertex { get; private set; }
-    public double[] PAxis { get; private set; }
-    double[] _sQ, _sN, _sMaj, _sMin, _holderC;
-    public double[] SE { get; private set; }
-    double _sA, _sB, _spiderZ;
-    double[] _cP, _cN, _cU, _cV;
-    readonly List<double[]> _vanes = new();
+    // primary: rotation of its cell and the point it pivots about
+    Mat3 _primaryRot; Vec3 _primaryPivot;
+    /// <summary>Vertex (centre) of the primary and the direction of its axis.</summary>
+    public Vec3 PVertex { get; private set; }
+    public Vec3 PAxis { get; private set; }
+    // secondary: a point on its plane, its normal, the directions of its long and short axis and their half lengths
+    Vec3 _secPoint, _secNormal, _secMajorDir, _secMinorDir;
+    double _secHalfMajor, _secHalfMinor;
+    /// <summary>Centre of the secondary's elliptical outline (mm).</summary>
+    public Vec3 SecondaryCentre { get; private set; }
+    Vec2 _holderCentre; double _spiderZ;
+    readonly List<Vec2> _vanes = new();
+    // camera: a point on the sensor plane, its normal and the sensor's u/v directions
+    Vec3 _camPoint, _camNormal, _camU, _camV;
     Newtonian _ref;
-    double[] _m, _minv;
+    Mat2? _plate, _plateInv;
 
     public Newtonian(ScopeConfig sc, MisalignState st = null) {
         Sc = sc;
@@ -101,236 +141,206 @@ public sealed class Newtonian {
     }
 
     public Newtonian With(MisalignState st) => new(Sc, st);
+    /// <summary>Height of the secondary above the primary vertex (mm).</summary>
     public double Zs => Sc.F - Sc.S;
     public double PixMM => Sc.Pixel * Sc.Bin * 1e-3;
     public int Width => Sc.Nx / Sc.Bin;
     public int Height => Sc.Ny / Sc.Bin;
 
-    // ---------- small vector helpers ----------
-    static double[] RotYX(double ax, double ay) {
-        double cx = Math.Cos(ax), sx = Math.Sin(ax), cy = Math.Cos(ay), sy = Math.Sin(ay);
-        return new[] { cy, sy * sx, sy * cx, 0, cx, -sx, -sy, cy * sx, cy * cx };
-    }
-    static double[] RotZY(double ay, double az) {
-        double cy = Math.Cos(ay), sy = Math.Sin(ay), cz = Math.Cos(az), sz = Math.Sin(az);
-        return new[] { cz * cy, -sz, cz * sy, sz * cy, cz, sz * sy, -sy, 0, cy };
-    }
-    static double[] Mul(double[] r, double[] v) => new[] { r[0] * v[0] + r[1] * v[1] + r[2] * v[2], r[3] * v[0] + r[4] * v[1] + r[5] * v[2], r[6] * v[0] + r[7] * v[1] + r[8] * v[2] };
-    static double[] Sub(double[] a, double[] b) => new[] { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
-    static double[] Add(double[] a, double[] b) => new[] { a[0] + b[0], a[1] + b[1], a[2] + b[2] };
-    static double[] Scl(double[] a, double k) => new[] { a[0] * k, a[1] * k, a[2] * k };
-    static double Dot(double[] a, double[] b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    public static double[] Norm(double[] a) { var l = Math.Sqrt(Dot(a, a)); return new[] { a[0] / l, a[1] / l, a[2] / l }; }
-    static double[] Rodrigues(double[] v, double[] k, double a) {
-        double c = Math.Cos(a), s = Math.Sin(a), kv = Dot(k, v);
-        var kx = new[] { k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0] };
-        return Add(Add(Scl(v, c), Scl(kx, s)), Scl(k, kv * (1 - c)));
-    }
-
     void Prepare() {
         var sc = Sc; var st = St; var zs = Zs;
-        _rp = RotYX(st.PTiltX, st.PTiltY);
-        _pPiv = new[] { 0.0, 0, -sc.PrimaryPivotDepth };
-        PVertex = Add(Mul(_rp, Sub(new double[3], _pPiv)), _pPiv);
-        PAxis = Mul(_rp, new[] { 0.0, 0, 1 });
-        var rs = RotYX(st.STiltX, st.STiltY);
-        var piv = new[] { st.SecDecX, st.SecDecY, zs + sc.SecPivotHeight };
-        double[] Tr(double[] p) => Add(Mul(rs, Sub(p, piv)), piv);
-        var q0 = new[] { st.SecDecX, st.SecDecY, zs };
+        // primary: tilted about a pivot point behind its vertex
+        _primaryRot = Mat3.RotationYX(st.PTiltX, st.PTiltY);
+        _primaryPivot = new Vec3(0, 0, -sc.PrimaryPivotDepth);
+        PVertex = _primaryRot * (Vec3.Zero - _primaryPivot) + _primaryPivot;
+        PAxis = _primaryRot * Vec3.UnitZ;
+        // secondary: a flat at 45°, tilted about a pivot on its holder axis
+        var secRot = Mat3.RotationYX(st.STiltX, st.STiltY);
+        var pivot = new Vec3(st.SecDecX, st.SecDecY, zs + sc.SecPivotHeight);
+        Vec3 Tilted(Vec3 p) => secRot * (p - pivot) + pivot;
+        var onAxis = new Vec3(st.SecDecX, st.SecDecY, zs);
         var o = sc.SecOffset;
-        _sQ = Tr(q0);
-        _sN = Mul(rs, Norm(new[] { 1.0, 0, -1 }));
-        SE = Tr(new[] { q0[0] - o, q0[1], q0[2] - o });
-        _sMaj = Mul(rs, Norm(new[] { 1.0, 0, 1 }));
-        _sMin = Mul(rs, new[] { 0.0, 1, 0 });
-        _sA = sc.SecMinor / Math.Sqrt(2);
-        _sB = sc.SecMinor / 2;
-        _holderC = new[] { st.SecDecX, st.SecDecY };
+        _secPoint = Tilted(onAxis);
+        _secNormal = secRot * new Vec3(1, 0, -1).Normalized();
+        SecondaryCentre = Tilted(new Vec3(onAxis.X - o, onAxis.Y, onAxis.Z - o));
+        _secMajorDir = secRot * new Vec3(1, 0, 1).Normalized();
+        _secMinorDir = secRot * Vec3.UnitY;
+        _secHalfMajor = sc.SecMinor / Math.Sqrt(2);
+        _secHalfMinor = sc.SecMinor / 2;
+        _holderCentre = new Vec2(st.SecDecX, st.SecDecY);
         _spiderZ = zs + sc.SecPivotHeight;
-        var rc = RotZY(st.CamTiltY, st.CamTiltZ);
-        _cP = new[] { sc.S + st.Focus, st.CamDecY, zs + st.CamDecZ };
-        _cN = Mul(rc, new[] { 1.0, 0, 0 });
-        var eu0 = Mul(rc, new[] { 0.0, 1, 0 });
-        var ev0 = Mul(rc, new[] { 0.0, 0, 1 });
+        // camera: tilted on the focuser, then rotated about its own axis by camRot
+        var camRot = Mat3.RotationZY(st.CamTiltY, st.CamTiltZ);
+        _camPoint = new Vec3(sc.S + st.Focus, st.CamDecY, zs + st.CamDecZ);
+        var normal = camRot * Vec3.UnitX;
+        var u0 = camRot * Vec3.UnitY;
+        var v0 = camRot * Vec3.UnitZ;
         var r = sc.CamRot * Math.PI / 180; double cr = Math.Cos(r), sr = Math.Sin(r);
-        var cU = Add(Scl(eu0, cr), Scl(ev0, sr));
-        var cV = Add(Scl(eu0, -sr), Scl(ev0, cr));
-        var cN = _cN;
+        var camU = u0 * cr + v0 * sr;
+        var camV = u0 * -sr + v0 * cr;
         if (st.CamOwnU != 0 || st.CamOwnV != 0) {
-            var ku = cU; var kv = cV;
-            cN = Rodrigues(Rodrigues(cN, kv, st.CamOwnU), ku, -st.CamOwnV);
-            cU = Rodrigues(Rodrigues(cU, kv, st.CamOwnU), ku, -st.CamOwnV);
-            cV = Rodrigues(Rodrigues(cV, kv, st.CamOwnU), ku, -st.CamOwnV);
+            // sensor tilted inside the camera, about its own v and u axes
+            var ku = camU; var kv = camV;
+            normal = normal.RotatedAbout(kv, st.CamOwnU).RotatedAbout(ku, -st.CamOwnV);
+            camU = camU.RotatedAbout(kv, st.CamOwnU).RotatedAbout(ku, -st.CamOwnV);
+            camV = camV.RotatedAbout(kv, st.CamOwnU).RotatedAbout(ku, -st.CamOwnV);
         }
-        _cN = cN; _cU = cU; _cV = cV;
+        _camNormal = normal; _camU = camU; _camV = camV;
         _vanes.Clear();
         for (int k = 0; k < sc.SpiderVanes; k++) {
             var a = (sc.SpiderAngle + k * 360.0 / sc.SpiderVanes) * Math.PI / 180;
-            _vanes.Add(new[] { Math.Cos(a), Math.Sin(a) });
+            _vanes.Add(new Vec2(Math.Cos(a), Math.Sin(a)));
         }
     }
 
-    /// <summary>Trace one ray. flags: 1 = obstruction, 2 = vignetting. Returns 0 if it reaches the sensor.</summary>
-    public int TraceFrom(double[] p, double[] d, int flags, double[] outv) {
+    /// <summary>Mirror image of direction <paramref name="d"/> at a surface with unit normal <paramref name="n"/>.</summary>
+    static Vec3 Reflect(Vec3 d, Vec3 n) { var dn = Vec3.Dot(d, n); return d - 2 * dn * n; }
+
+    /// <summary>Position of a point in the plane of the secondary relative to its elliptical outline:
+    /// at most 1 inside, more than 1 outside.</summary>
+    double SecondaryOutline(Vec3 point) {
+        var e = point - SecondaryCentre;
+        double a = Vec3.Dot(e, _secMajorDir), b = Vec3.Dot(e, _secMinorDir);
+        return a * a / (_secHalfMajor * _secHalfMajor) + b * b / (_secHalfMinor * _secHalfMinor);
+    }
+
+    /// <summary>Trace one ray from <paramref name="p"/> in direction <paramref name="d"/> (mm, telescope frame).
+    /// <paramref name="hit"/> is set when the ray reaches the sensor, otherwise left at its default.</summary>
+    public RayFate TraceFrom(Vec3 p, Vec3 d, RayChecks checks, out SensorHit hit) {
+        hit = default;
         var sc = Sc;
-        double px = p[0], py = p[1], pz = p[2], dx = d[0], dy = d[1], dz = d[2];
-        if ((flags & 1) != 0) {
-            var t0 = (_spiderZ - pz) / dz;
-            double x0 = px + t0 * dx - _holderC[0], y0 = py + t0 * dy - _holderC[1];
-            if (sc.HolderRadius > 0 && x0 * x0 + y0 * y0 < sc.HolderRadius * sc.HolderRadius) return 1;
-            var hw = sc.SpiderWidth / 2;
+        bool vignetting = (checks & RayChecks.Vignetting) != 0;
+        // 1. on the way in: spider, secondary holder, back of the secondary
+        if ((checks & RayChecks.Obstruction) != 0) {
+            var t0 = (_spiderZ - p.Z) / d.Z; // where the ray crosses the plane of the spider
+            double x0 = p.X + t0 * d.X - _holderCentre.X, y0 = p.Y + t0 * d.Y - _holderCentre.Y;
+            if (sc.HolderRadius > 0 && x0 * x0 + y0 * y0 < sc.HolderRadius * sc.HolderRadius) return RayFate.Obstructed;
+            var halfWidth = sc.SpiderWidth / 2;
             foreach (var v in _vanes) {
-                double along = x0 * v[0] + y0 * v[1], perp = -x0 * v[1] + y0 * v[0];
-                if (along > 0 && Math.Abs(perp) < hw && along < sc.TubeRadius) return 1;
+                double along = x0 * v.X + y0 * v.Y, across = -x0 * v.Y + y0 * v.X;
+                if (along > 0 && Math.Abs(across) < halfWidth && along < sc.TubeRadius) return RayFate.Obstructed;
             }
-            var dn0 = dx * _sN[0] + dy * _sN[1] + dz * _sN[2];
-            var t1b = ((_sQ[0] - px) * _sN[0] + (_sQ[1] - py) * _sN[1] + (_sQ[2] - pz) * _sN[2]) / dn0;
-            if (t1b > 0) {
-                double ex = px + t1b * dx - SE[0], ey = py + t1b * dy - SE[1], ez = pz + t1b * dz - SE[2];
-                double a1 = ex * _sMaj[0] + ey * _sMaj[1] + ez * _sMaj[2];
-                double b1 = ex * _sMin[0] + ey * _sMin[1] + ez * _sMin[2];
-                if (a1 * a1 / (_sA * _sA) + b1 * b1 / (_sB * _sB) <= 1) return 1;
-            }
+            var tBack = Vec3.Dot(_secPoint - p, _secNormal) / Vec3.Dot(d, _secNormal);
+            if (tBack > 0 && SecondaryOutline(p + tBack * d) <= 1) return RayFate.Obstructed;
         }
-        // primary (paraboloid, local frame)
-        var R = _rp; var pv = _pPiv;
-        double lx0 = px - pv[0], ly0 = py - pv[1], lz0 = pz - pv[2];
-        double lx = R[0] * lx0 + R[3] * ly0 + R[6] * lz0 + pv[0];
-        double ly = R[1] * lx0 + R[4] * ly0 + R[7] * lz0 + pv[1];
-        double lz = R[2] * lx0 + R[5] * ly0 + R[8] * lz0 + pv[2];
-        double ldx = R[0] * dx + R[3] * dy + R[6] * dz;
-        double ldy = R[1] * dx + R[4] * dy + R[7] * dz;
-        double ldz = R[2] * dx + R[5] * dy + R[8] * dz;
+        // 2. primary: the paraboloid z = (x² + y²) / 4F in its own (tilted) frame
+        var lp = _primaryRot.TransposeTimes(p - _primaryPivot) + _primaryPivot;
+        var ld = _primaryRot.TransposeTimes(d);
         double f4 = 4 * sc.F;
-        double a = ldx * ldx + ldy * ldy;
-        double b = 2 * (lx * ldx + ly * ldy) - f4 * ldz;
-        double c = lx * lx + ly * ly - f4 * lz;
+        // intersection: a t² + b t + c = 0
+        double a = ld.X * ld.X + ld.Y * ld.Y;
+        double b = 2 * (lp.X * ld.X + lp.Y * ld.Y) - f4 * ld.Z;
+        double c = lp.X * lp.X + lp.Y * lp.Y - f4 * lp.Z;
         double t;
-        if (a < 1e-14) t = -c / b;
+        if (a < 1e-14) t = -c / b; // ray parallel to the axis: the equation is linear
         else {
             var disc = b * b - 4 * a * c;
-            if (disc < 0) return 2;
-            var q = -0.5 * (b + (b >= 0 ? 1 : -1) * Math.Sqrt(disc));
+            if (disc < 0) return RayFate.MissedPrimary;
+            var q = -0.5 * (b + (b >= 0 ? 1 : -1) * Math.Sqrt(disc)); // numerically stable form of the two roots
             double ta = q / a, tb = c / q;
             t = Math.Min(ta > 1e-9 ? ta : double.PositiveInfinity, tb > 1e-9 ? tb : double.PositiveInfinity);
-            if (double.IsInfinity(t)) return 2;
+            if (double.IsInfinity(t)) return RayFate.MissedPrimary;
         }
-        lx += t * ldx; ly += t * ldy; lz += t * ldz;
-        if ((flags & 2) != 0 && lx * lx + ly * ly > sc.D / 2 * (sc.D / 2)) return 2;
-        double nx = -lx / (2 * sc.F), ny = -ly / (2 * sc.F), nz = 1;
-        var nl = Math.Sqrt(nx * nx + ny * ny + 1); nx /= nl; ny /= nl; nz /= nl;
-        var dd = ldx * nx + ldy * ny + ldz * nz;
-        ldx -= 2 * dd * nx; ldy -= 2 * dd * ny; ldz -= 2 * dd * nz;
-        double wx0 = lx - pv[0], wy0 = ly - pv[1], wz0 = lz - pv[2];
-        px = R[0] * wx0 + R[1] * wy0 + R[2] * wz0 + pv[0];
-        py = R[3] * wx0 + R[4] * wy0 + R[5] * wz0 + pv[1];
-        pz = R[6] * wx0 + R[7] * wy0 + R[8] * wz0 + pv[2];
-        dx = R[0] * ldx + R[1] * ldy + R[2] * ldz;
-        dy = R[3] * ldx + R[4] * ldy + R[5] * ldz;
-        dz = R[6] * ldx + R[7] * ldy + R[8] * ldz;
-        // secondary
-        {
-            var n = _sN; var Q = _sQ;
-            var dn = dx * n[0] + dy * n[1] + dz * n[2];
-            var t1 = ((Q[0] - px) * n[0] + (Q[1] - py) * n[1] + (Q[2] - pz) * n[2]) / dn;
-            if (!(t1 > 0)) return 3;
-            px += t1 * dx; py += t1 * dy; pz += t1 * dz;
-            if ((flags & 2) != 0) {
-                double ex = px - SE[0], ey = py - SE[1], ez = pz - SE[2];
-                double a1 = ex * _sMaj[0] + ey * _sMaj[1] + ez * _sMaj[2];
-                double b1 = ex * _sMin[0] + ey * _sMin[1] + ez * _sMin[2];
-                if (a1 * a1 / (_sA * _sA) + b1 * b1 / (_sB * _sB) > 1) return 3;
-            }
-            var d2 = dx * n[0] + dy * n[1] + dz * n[2];
-            dx -= 2 * d2 * n[0]; dy -= 2 * d2 * n[1]; dz -= 2 * d2 * n[2];
-        }
-        if ((flags & 2) != 0 && dx > 0) {
-            foreach (var xp in new[] { sc.TubeRadius, sc.TubeRadius + sc.FocuserLength }) {
-                var tt = (xp - px) / dx;
-                double yy = py + tt * dy, zz = pz + tt * dz - Zs;
-                if (yy * yy + zz * zz > sc.FocuserRadius * sc.FocuserRadius) return 4;
+        lp += t * ld;
+        if (vignetting && lp.X * lp.X + lp.Y * lp.Y > sc.D / 2 * (sc.D / 2)) return RayFate.MissedPrimary;
+        var normal = new Vec3(-lp.X / (2 * sc.F), -lp.Y / (2 * sc.F), 1).Normalized();
+        ld = Reflect(ld, normal);
+        p = _primaryRot * (lp - _primaryPivot) + _primaryPivot;
+        d = _primaryRot * ld;
+        // 3. secondary
+        var t1 = Vec3.Dot(_secPoint - p, _secNormal) / Vec3.Dot(d, _secNormal);
+        if (!(t1 > 0)) return RayFate.MissedSecondary;
+        p += t1 * d;
+        if (vignetting && SecondaryOutline(p) > 1) return RayFate.MissedSecondary;
+        d = Reflect(d, _secNormal);
+        // 4. focuser tube: its inner and outer end
+        if (vignetting && d.X > 0) {
+            if (OutsideTube(sc.TubeRadius) || OutsideTube(sc.TubeRadius + sc.FocuserLength)) return RayFate.ClippedByFocuser;
+            bool OutsideTube(double x) {
+                var tt = (x - p.X) / d.X;
+                double y = p.Y + tt * d.Y, z = p.Z + tt * d.Z - Zs;
+                return y * y + z * z > sc.FocuserRadius * sc.FocuserRadius;
             }
         }
-        // sensor
-        var cn = _cN; var cp = _cP;
-        var dnc = dx * cn[0] + dy * cn[1] + dz * cn[2];
-        var t2 = ((cp[0] - px) * cn[0] + (cp[1] - py) * cn[1] + (cp[2] - pz) * cn[2]) / dnc;
-        double hx = px + t2 * dx - cp[0], hy = py + t2 * dy - cp[1], hz = pz + t2 * dz - cp[2];
-        outv[0] = hx * _cU[0] + hy * _cU[1] + hz * _cU[2];
-        outv[1] = hx * _cV[0] + hy * _cV[1] + hz * _cV[2];
-        var du = dx * _cU[0] + dy * _cU[1] + dz * _cU[2];
-        var dv = dx * _cV[0] + dy * _cV[1] + dz * _cV[2];
-        outv[2] = du / dnc; outv[3] = dv / dnc;
-        return 0;
+        // 5. sensor plane
+        var dn = Vec3.Dot(d, _camNormal);
+        var t2 = Vec3.Dot(_camPoint - p, _camNormal) / dn;
+        var h = p + t2 * d - _camPoint;
+        hit = new SensorHit(new Vec2(Vec3.Dot(h, _camU), Vec3.Dot(h, _camV)), new Vec2(Vec3.Dot(d, _camU) / dn, Vec3.Dot(d, _camV) / dn));
+        return RayFate.Sensor;
     }
 
-    public int TracePupil(double px, double py, double[] u, int flags, double[] outv) {
-        var L = (Zs + 400) / u[2];
-        var p = new[] { px + u[0] * L, py + u[1] * L, u[2] * L };
-        return TraceFrom(p, new[] { -u[0], -u[1], -u[2] }, flags, outv);
+    /// <summary>Trace the ray of a star in direction <paramref name="u"/> (unit vector towards the star) that meets the
+    /// primary's plane at (<paramref name="px"/>, <paramref name="py"/>). It starts 400 mm above the secondary.</summary>
+    public RayFate TracePupil(double px, double py, Vec3 u, RayChecks checks, out SensorHit hit) {
+        var L = (Zs + 400) / u.Z;
+        var p = new Vec3(px + u.X * L, py + u.Y * L, u.Z * L);
+        return TraceFrom(p, -u, checks, out hit);
     }
 
-    public double[] ImageOf(double[] u) {
-        var o = new double[4];
-        TracePupil(PVertex[0], PVertex[1], u, 0, o);
-        return new[] { o[0], o[1] };
+    /// <summary>Image of a star (direction <paramref name="u"/>) through the primary's vertex, mm on the sensor.</summary>
+    public Vec2 ImageOf(Vec3 u) {
+        TracePupil(PVertex.X, PVertex.Y, u, RayChecks.None, out var hit);
+        return hit.Position;
     }
 
     public Newtonian RefSystem() => _ref ??= St.IsZero ? this : new Newtonian(Sc, MisalignState.Zero);
 
-    /// <summary>Plate scale of the aligned system: mm per rad of star direction (2x2 row major) and inverse.</summary>
-    public (double[] M, double[] Minv) PlateScale() {
-        if (_m != null) return (_m, _minv);
+    /// <summary>Plate scale of the aligned system: mm on the sensor per rad of star direction, and its inverse.</summary>
+    public (Mat2 M, Mat2 Minv) PlateScale() {
+        if (_plate is Mat2 known) return (known, _plateInv.Value);
         var rf = RefSystem();
         const double h = 1e-4;
-        var q0 = rf.ImageOf(new[] { 0.0, 0, 1 });
-        var qx = rf.ImageOf(Norm(new[] { h, 0, 1 }));
-        var qy = rf.ImageOf(Norm(new[] { 0, h, 1 }));
-        var m = new[] { (qx[0] - q0[0]) / h, (qy[0] - q0[0]) / h, (qx[1] - q0[1]) / h, (qy[1] - q0[1]) / h };
-        var det = m[0] * m[3] - m[1] * m[2];
-        _m = m; _minv = new[] { m[3] / det, -m[1] / det, -m[2] / det, m[0] / det };
-        return (_m, _minv);
+        var q0 = rf.ImageOf(Vec3.UnitZ);
+        var qx = rf.ImageOf(new Vec3(h, 0, 1).Normalized());
+        var qy = rf.ImageOf(new Vec3(0, h, 1).Normalized());
+        var m = new Mat2((qx.X - q0.X) / h, (qy.X - q0.X) / h, (qx.Y - q0.Y) / h, (qy.Y - q0.Y) / h);
+        _plate = m; _plateInv = m.Inverse();
+        return (m, _plateInv.Value);
     }
 
-    public double[] DirectionFor(double[] q) {
+    /// <summary>Direction of the star whose image (through the primary's vertex) lands at <paramref name="q"/> (mm).</summary>
+    public Vec3 DirectionFor(Vec2 q) {
         var (_, mi) = PlateScale();
-        double ax = mi[0] * q[0] + mi[1] * q[1], ay = mi[2] * q[0] + mi[3] * q[1];
+        var a = mi * q; // first guess from the plate scale, then a few corrections
         for (int i = 0; i < 4; i++) {
-            var qq = ImageOf(Norm(new[] { ax, ay, 1 }));
-            double eu = q[0] - qq[0], ev = q[1] - qq[1];
-            ax += mi[0] * eu + mi[1] * ev; ay += mi[2] * eu + mi[3] * ev;
-            if (Math.Abs(eu) + Math.Abs(ev) < 1e-9) break;
+            var e = q - ImageOf(new Vec3(a.X, a.Y, 1).Normalized());
+            a += mi * e;
+            if (Math.Abs(e.X) + Math.Abs(e.Y) < 1e-9) break;
         }
-        return Norm(new[] { ax, ay, 1 });
+        return new Vec3(a.X, a.Y, 1).Normalized();
     }
 
-    public StarTrace TraceStar(double[] u, Pupil pupil, int flags = 3, bool applyCc = true) {
+    public StarTrace TraceStar(Vec3 u, Pupil pupil, RayChecks checks = RayChecks.All, bool applyCc = true) {
         int n = pupil.N;
         var U = new double[n]; var V = new double[n]; var SU = new double[n]; var SV = new double[n]; var ok = new bool[n];
-        var o = new double[4];
         for (int i = 0; i < n; i++) {
-            if (TracePupil(pupil.X[i], pupil.Y[i], u, flags, o) == 0) { U[i] = o[0]; V[i] = o[1]; SU[i] = o[2]; SV[i] = o[3]; ok[i] = true; }
+            if (TracePupil(pupil.X[i], pupil.Y[i], u, checks, out var hit) == RayFate.Sensor) {
+                U[i] = hit.Position.X; V[i] = hit.Position.Y; SU[i] = hit.Slope.X; SV[i] = hit.Slope.Y; ok[i] = true;
+            }
         }
         var chief = ImageOf(u);
         if (Sc.Cc && applyCc) ApplyCc(chief, pupil, U, V, ok);
         return new StarTrace(U, V, SU, SV, ok, chief);
     }
 
+    /// <summary>Residual coma and field curvature of the coma corrector (fractions), from its spacing error.</summary>
     public (double Coma, double Field) CcResiduals() =>
         (Sc.CcResidComa + Sc.CcComaPerMM * Sc.CcBackfocusErr, Sc.CcResidField + Sc.CcFieldPerMM * Sc.CcBackfocusErr);
 
-    void ApplyCc(double[] chief, Pupil pupil, double[] U, double[] V, bool[] ok) {
+    /// <summary>Ideal coma corrector: removes the aberrations the aligned telescope has at this field point (so only
+    /// the misalignment remains), except a residual from a wrong spacing.</summary>
+    void ApplyCc(Vec2 chief, Pupil pupil, double[] U, double[] V, bool[] ok) {
         var rf = RefSystem();
         var uref = rf.DirectionFor(chief);
         var c0 = rf.ImageOf(uref);
-        var o = new double[4];
         var (rc, rf2) = CcResiduals();
         double a = Sc.D / 2;
         double[][] poly = (rc != 0 || rf2 != 0) ? CcPoly(rf, uref, c0) : null;
         for (int i = 0; i < pupil.N; i++) {
             if (!ok[i]) continue;
-            rf.TracePupil(pupil.X[i], pupil.Y[i], uref, 0, o);
-            double eu = o[0] - c0[0], ev = o[1] - c0[1];
+            rf.TracePupil(pupil.X[i], pupil.Y[i], uref, RayChecks.None, out var hit);
+            double eu = hit.Position.X - c0.X, ev = hit.Position.Y - c0.Y;
             if (poly != null) {
                 double x = pupil.X[i] / a, y = pupil.Y[i] / a;
                 for (int c = 0; c < 2; c++) {
@@ -344,36 +354,38 @@ public sealed class Newtonian {
         }
     }
 
-    double[][] CcPoly(Newtonian rf, double[] uref, double[] c0) {
-        double a = Sc.D / 2; var o = new double[4];
+    /// <summary>Aberration of the aligned telescope at one field point as a polynomial in the pupil position:
+    /// 1, x, y (field curvature/astigmatism part) and x², xy, y² (coma part), for u and v.</summary>
+    double[][] CcPoly(Newtonian rf, Vec3 uref, Vec2 c0) {
+        double a = Sc.D / 2;
         var rows = new List<double[]>(); var ru = new List<double>(); var rv = new List<double>();
         for (int i = 0; i < 9; i++) for (int j = 0; j < 9; j++) {
             double x = -1 + 2 * i / 8.0, y = -1 + 2 * j / 8.0;
             if (x * x + y * y > 1) continue;
-            rf.TracePupil(x * a * 0.999, y * a * 0.999, uref, 0, o);
-            rows.Add(new[] { 1, x, y, x * x, x * y, y * y }); ru.Add(o[0] - c0[0]); rv.Add(o[1] - c0[1]);
+            rf.TracePupil(x * a * 0.999, y * a * 0.999, uref, RayChecks.None, out var hit);
+            rows.Add(new[] { 1, x, y, x * x, x * y, y * y }); ru.Add(hit.Position.X - c0.X); rv.Add(hit.Position.Y - c0.Y);
         }
         return new[] { LinAlg.Lstsq(rows, ru), LinAlg.Lstsq(rows, rv) };
     }
 
     // ---------- ground-truth geometry ----------
-    public double[] ComaFreePoint() {
-        var u = PAxis; var o = new double[4];
-        var L = (Zs + 400) / u[2];
-        TraceFrom(Add(PVertex, Scl(u, L)), Scl(u, -1), 0, o);
-        return new[] { o[0], o[1] };
+    /// <summary>C: where a star on the primary's axis is imaged (no coma there).</summary>
+    public Vec2 ComaFreePoint() => ImageAlong(PAxis);
+
+    /// <summary>H: image of a star whose ray through the primary's vertex passes the centre of the secondary.</summary>
+    public Vec2 HoleCentrePoint() => ImageAlong((SecondaryCentre - PVertex).Normalized());
+
+    Vec2 ImageAlong(Vec3 u) {
+        var L = (Zs + 400) / u.Z;
+        TraceFrom(PVertex + u * L, -u, RayChecks.None, out var hit);
+        return hit.Position;
     }
 
-    public double[] HoleCentrePoint() {
-        var u = Norm(Sub(SE, PVertex)); var o = new double[4];
-        var L = (Zs + 400) / u[2];
-        TraceFrom(Add(PVertex, Scl(u, L)), Scl(u, -1), 0, o);
-        return new[] { o[0], o[1] };
-    }
-
-    public double BestFocusAt(double[] q, Pupil ring) {
+    /// <summary>Focus position (mm) of best focus at field point <paramref name="q"/>: where the rays of the ring cross
+    /// most closely (least squares over their positions and slopes).</summary>
+    public double BestFocusAt(Vec2 q, Pupil ring) {
         var u = DirectionFor(q);
-        var tr = TraceStar(u, ring, 0);
+        var tr = TraceStar(u, ring, RayChecks.None);
         double mu = 0, mv = 0, msu = 0, msv = 0; int n = 0;
         for (int i = 0; i < ring.N; i++) if (tr.Ok[i]) { mu += tr.U[i]; mv += tr.V[i]; msu += tr.SU[i]; msv += tr.SV[i]; n++; }
         mu /= n; mv /= n; msu /= n; msv /= n;
@@ -385,17 +397,18 @@ public sealed class Newtonian {
         return St.Focus - num / den;
     }
 
-    public (double Piston, double[] Tilt, double Curv) FocalSurface(double frac = 0.8, int n = 5) {
+    /// <summary>Best-focus surface over the sensor: focus = piston + tilt·q + curv·|q|², fitted on an n×n grid.</summary>
+    public (double Piston, Vec2 Tilt, double Curv) FocalSurface(double frac = 0.8, int n = 5) {
         double W = Width * PixMM / 2 * frac, H = Height * PixMM / 2 * frac;
         var ring = MakeRing(Sc.D / 2 * 0.75, 24);
         var rows = new List<double[]>(); var rhs = new List<double>();
         for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) {
-            var q = new[] { -W + 2 * W * i / (n - 1), -H + 2 * H * j / (n - 1) };
-            rows.Add(new[] { 1, q[0], q[1], q[0] * q[0] + q[1] * q[1] });
+            var q = new Vec2(-W + 2 * W * i / (n - 1), -H + 2 * H * j / (n - 1));
+            rows.Add(new[] { 1, q.X, q.Y, q.X * q.X + q.Y * q.Y });
             rhs.Add(BestFocusAt(q, ring));
         }
         var s = LinAlg.Lstsq(rows, rhs);
-        return (s[0], new[] { s[1], s[2] }, s[3]);
+        return (s[0], new Vec2(s[1], s[2]), s[3]);
     }
 
     public Truth ComputeTruth() {
@@ -403,6 +416,7 @@ public sealed class Newtonian {
         return new Truth(ComaFreePoint(), HoleCentrePoint(), fs.Tilt, fs.Piston, fs.Curv);
     }
 
+    /// <summary>n pupil points on a circle of radius <paramref name="r"/> (mm).</summary>
     public static Pupil MakeRing(double r, int n) {
         var x = new double[n]; var y = new double[n];
         for (int i = 0; i < n; i++) { var a = 2 * Math.PI * i / n; x[i] = r * Math.Cos(a); y[i] = r * Math.Sin(a); }

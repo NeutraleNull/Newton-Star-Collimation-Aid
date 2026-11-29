@@ -1,5 +1,14 @@
 // Exact 3D ray tracer for a Newtonian telescope with misalignments.
-// Dependency-free ES module (runs in Node and in the browser).
+// Dependency-free ES module (runs in Node and in the browser). C# port: nina/src/CollimationNewt.Core/Optics/Newtonian.cs.
+//
+// How it works: a star is a bundle of parallel rays. Each ray is followed through the telescope:
+//   1. past the spider, the secondary holder and the back of the secondary (these block it: the "obstruction"),
+//   2. to the primary (a paraboloid) and reflected there,
+//   3. to the secondary (a flat ellipse at 45°) and reflected there,
+//   4. through the focuser tube (which can clip it: "vignetting"),
+//   5. to the sensor plane, where its position (mm) and slope are recorded.
+// Tilting a mirror or the camera changes where the rays land; comparing that with the aligned telescope gives
+// the model the solver needs ("which screw moves what").
 //
 // Telescope frame (mm):
 //   z = tube axis, primary vertex at the origin, sky towards +z

@@ -15,9 +15,9 @@ public class FocusSideTests {
         var g = -0.7;
         var a = sigma * rho * g + k;
         var cov = Enumerable.Range(0, 4).Select(i => Enumerable.Range(0, 4).Select(j => i == j ? err * err : 0.0).ToArray()).ToArray();
-        return new HoleSlope(new[] { a, 0, 0, a }, cov, rho, 40);
+        return new HoleSlope(Mat2.Scale(a), cov, rho, 40);
     }
-    static readonly double[] G = { -0.7, 0, 0, -0.7 };
+    static readonly Mat2 G = Mat2.Scale(-0.7);
 
     [Fact]
     public void SameAndOtherSideAreTellApartAtAnyDistance() {

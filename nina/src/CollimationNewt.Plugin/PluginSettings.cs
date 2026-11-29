@@ -105,7 +105,12 @@ public sealed class PluginSettings : INotifyPropertyChanged {
     // ---- measurement ----
     public double DefocusMM { get => D(1.5); set => SetD(value); }
     public double ExposureSeconds { get => D(2); set => SetD(value); }
-    public int Binning { get => I(2); set => SetI(value); }
+    /// <summary>Largest binning offered (the camera may allow less: the capture then uses its maximum).</summary>
+    public const int MaxBinning = 4;
+    /// <summary>Binning of the measurement frames, 1..4. 2×2 is the setting the measurement was studied with in simulation.</summary>
+    public int Binning { get => Math.Clamp(I(2), 1, MaxBinning); set { SetI(Math.Clamp(value, 1, MaxBinning)); Changed(nameof(BinningIndex)); } }
+    /// <summary>For the options page: 0 = 1×1 … 3 = 4×4.</summary>
+    public int BinningIndex { get => Binning - 1; set => Binning = value + 1; }
     /// <summary>0 = automatic two-phase workflow (the plugin drives the focuser: phase 1 alternates intra/extra around the
     /// focus position, phase 2 stays on one side); 1 = manual (the user moves the focuser). Stored under the old key
     /// "FocusPlan" (same meaning for 1; 0 used to alternate forever), so existing profiles keep their choice.</summary>

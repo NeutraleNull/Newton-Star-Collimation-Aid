@@ -1,4 +1,10 @@
-// From observables (C, H, T) to mirror tilts and screw turns.
+// From observables (C, H, T) to mirror tilts and screw turns. C# port: nina/src/CollimationNewt.Core/Solver/Solver.cs.
+//
+// In plain words: the ray tracer tells how much the measured quantities (C, H, T) change when one mirror is
+// tilted by a tiny amount about one axis. That gives a small linear model ("Jacobian"): measured − aligned =
+// Σ change-per-tilt × tilt. Solving it for the tilts (weighted least squares: precise measurements count more)
+// says how far each mirror is off. Undoing those tilts at three screws gives the turns in degrees.
+//
 //   C: coma-free point on the sensor (mm)     -> mainly primary
 //   H: shadow-centred point on the sensor (mm) -> primary + secondary (absolute reference needed)
 //   T: focal-plane tilt vs. sensor (rad)       -> secondary + camera tilt
@@ -104,7 +110,7 @@ export function correction(sc, est, opts = {}) {
 // quadrature to each component of eT so that the error bars stay honest.
 export const ONE_SIDE_T_SYS = 0.35e-3;
 
-// One focus side, one defocus distance: the constant hole offset d0 = sigma*rhoBar*g0 + c0 mixes
+// One focus side, one defocus distance: the constant hole offset d0 = σρ̄·g0 + c0 (combinedOffset) mixes
 // the shadow parallax (-G H) and the coma (k C). Both depend linearly on the mirror tilts, so
 // d0 itself is used as observable. It needs the model's shadow reference: a wrong secondary
 // offset / holder silhouette (hSys, mm on the sensor) becomes a systematic error.
@@ -113,15 +119,15 @@ export const ONE_SIDE_T_SYS = 0.35e-3;
 export function estimateOneSide(J, fit, G, kC, T, eT, hSys = 0.7, hRef = null) {
   const controls = [...CONTROLS.primary, ...CONTROLS.secondary];
   const k = -kC[0];
-  const sr = fit.sigma * fit.rhoBar;
+  const sr = fit.side * fit.meanDonutScale; // σρ̄
   const GH = (h) => [G[0] * h[0] + G[1] * h[1], G[2] * h[0] + G[3] * h[1]];
   const dRef = GH(hRef ?? J.ref.H).map((v, i) => -sr * v + k * J.ref.C[i]);
   const sysD = Math.abs(sr) * Math.hypot(G[0], G[1]) * hSys; // systematic part of d0 (mm)
   const rows = [], rhs = [], w = [];
   for (let i = 0; i < 2; i++) {
     rows.push(controls.map((c) => -sr * GH(J.cols[c].H)[i] + k * J.cols[c].C[i]));
-    rhs.push(fit.d0[i] - dRef[i]);
-    w.push(1 / (fit.ed0[i] ** 2 + sysD ** 2));
+    rhs.push(fit.combinedOffset[i] - dRef[i]);
+    w.push(1 / (fit.eCombinedOffset[i] ** 2 + sysD ** 2));
   }
   for (let i = 0; i < 2; i++) {
     rows.push(controls.map((c) => J.cols[c].T[i]));
@@ -138,22 +144,22 @@ export function estimateOneSide(J, fit, G, kC, T, eT, hSys = 0.7, hRef = null) {
 // Calibration of the shadow reference for later one-side measurements, from a window that has
 // both focus sides. fitOne: fitHoleFieldOneSide() on the frames of the side (and distance) that
 // will be used later; est: estimate() from the both-side measurement (C and T, 'imaging').
-// The one-side observable d0 = sigma*rho*g0 + c0 is predicted from est with the model (as in
+// The one-side observable d0 = σρ·g0 + c0 (combinedOffset) is predicted from est with the model (as in
 // estimateOneSide); the difference to the measured d0 is the model error (secondary offset,
 // holder silhouette, camera tilt absorbed in 'imaging' mode, definition of the shadow centre).
 // It stays constant to first order while the screws are turned. Returned as a shadow reference
-// hRef for estimateOneSide(); valid for this focus side and distance (sr = sigma * rhoBar).
+// hRef for estimateOneSide(); valid for this focus side and distance (sr = side · meanDonutScale).
 export function calibrateOneSide(J, est, fitOne, G, kC) {
-  const k = -kC[0], sr = fitOne.sigma * fitOne.rhoBar;
+  const k = -kC[0], sr = fitOne.side * fitOne.meanDonutScale;
   const GH = (h) => [G[0] * h[0] + G[1] * h[1], G[2] * h[0] + G[3] * h[1]];
   const pred = [0, 1].map((i) => -sr * GH(J.ref.H)[i] + k * J.ref.C[i]
     + est.controls.reduce((t, c) => t + (-sr * GH(J.cols[c].H)[i] + k * J.cols[c].C[i]) * est.est[c], 0));
-  const dd = [fitOne.d0[0] - pred[0], fitOne.d0[1] - pred[1]];
+  const dd = [fitOne.combinedOffset[0] - pred[0], fitOne.combinedOffset[1] - pred[1]];
   // hRef with -sr*G*(hRef - J.ref.H) = dd
   const det = G[0] * G[3] - G[1] * G[2];
   const Gi = [G[3] / det, -G[1] / det, -G[2] / det, G[0] / det];
   const dh = [-(Gi[0] * dd[0] + Gi[1] * dd[1]) / sr, -(Gi[2] * dd[0] + Gi[3] * dd[1]) / sr];
   // error in shadow-reference units from the d0 noise of the calibration frames
-  const ed = Math.hypot(fitOne.ed0[0], fitOne.ed0[1]) / Math.abs(sr) / Math.hypot(G[0], G[1]);
+  const ed = Math.hypot(fitOne.eCombinedOffset[0], fitOne.eCombinedOffset[1]) / Math.abs(sr) / Math.hypot(G[0], G[1]);
   return { hRef: [J.ref.H[0] + dh[0], J.ref.H[1] + dh[1]], dH: dh, sr, err: Math.max(0.02, 1.5 * ed) };
 }

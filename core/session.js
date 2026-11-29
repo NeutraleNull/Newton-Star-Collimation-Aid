@@ -10,7 +10,7 @@ import { StabilityMonitor, framePoints } from './stability.js';
 
 /** Model quantities that only depend on the telescope description. */
 export function makeModel(sc) {
-  return { sc, scope: new Newtonian(sc), J: jacobian(sc), kC: donutComaK(sc), G: theoryG(sc) };
+  return { sc, scope: new Newtonian(sc), J: jacobian(sc), kC: donutComaK(sc), parallax: theoryG(sc) };
 }
 
 /**
@@ -18,40 +18,40 @@ export function makeModel(sc) {
  * The measurement mode follows from the samples: 'both' focus sides, one side at 'two'
  * distances, or one side at a 'single' distance (needs the shadow reference: the model's, or
  * a calibration from an earlier both-side measurement on this side and distance).
- * opts: {isoK (default: sc.cc), holeFit (fitHoleField options, overrides isoK), estMode: 'imaging' | 'full', calib}
+ * opts: {radialComaOnly (default: sc.cc), holeFit (fitHoleField options, overrides radialComaOnly), estMode: 'imaging' | 'full', calib}
  * Returns null while there are too few samples.
  */
 export function measure(samples, model, opts = {}) {
-  const { sc, scope, J, kC, G } = model;
-  const isoK = opts.isoK ?? sc.cc;
+  const { sc, scope, J, kC, parallax } = model;
+  const radialComaOnly = opts.radialComaOnly ?? sc.cc;
   if (samples.length <= 20) return null;
-  const sides = new Set(samples.map((s) => Math.sign(s.sigma)));
+  const sides = new Set(samples.map((s) => Math.sign(s.side)));
   const sf = fitSizeField(samples, scope);
   if (!sf) return null;
   let measMode = null, C = null, eC = null, H = null, eH = null, ccComa = null, ccComaErr = null, sysC = 0, est = null, calibrated = false;
   if (sides.size === 2) {
-    const hf = fitHoleField(samples, scope, opts.holeFit ?? (isoK ? { isoK: true } : {}));
+    const hf = fitHoleField(samples, scope, opts.holeFit ?? (radialComaOnly ? { radialComaOnly: true } : {}));
     if (!hf) return null;
     measMode = 'both';
-    C = sc.cc ? [-hf.c0[0] / kC[0], -hf.c0[1] / kC[3]] : hf.C;
-    eC = sc.cc ? [hf.ec0[0] / Math.abs(kC[0]), hf.ec0[1] / Math.abs(kC[3])] : hf.eC;
+    C = sc.cc ? [-hf.comaOffset[0] / kC[0], -hf.comaOffset[1] / kC[3]] : hf.C;
+    eC = sc.cc ? [hf.eComaOffset[0] / Math.abs(kC[0]), hf.eComaOffset[1] / Math.abs(kC[3])] : hf.eC;
     H = hf.H; eH = hf.eH;
-    if (sc.cc && isoK) { ccComa = hf.K[0] / kC[0]; ccComaErr = hf.eK / Math.abs(kC[0]); }
+    if (sc.cc && radialComaOnly) { ccComa = hf.comaGradient[0] / kC[0]; ccComaErr = hf.eComaGradient / Math.abs(kC[0]); }
   } else {
-    const hf = fitHoleFieldOneSide(samples, scope, G);
+    const hf = fitHoleFieldOneSide(samples, scope, parallax);
     if (!hf) return null;
-    ccComa = hf.kIso / kC[0]; ccComaErr = hf.eK / Math.abs(kC[0]);
+    ccComa = hf.radialComa / kC[0]; ccComaErr = hf.eRadialComa / Math.abs(kC[0]);
     if (hf.separable) {
       measMode = 'two';
-      C = [-hf.c0[0] / kC[0], -hf.c0[1] / kC[3]];
-      eC = [hf.ec0[0] / Math.abs(kC[0]), hf.ec0[1] / Math.abs(kC[3])];
+      C = [-hf.comaOffset[0] / kC[0], -hf.comaOffset[1] / kC[3]];
+      eC = [hf.eComaOffset[0] / Math.abs(kC[0]), hf.eComaOffset[1] / Math.abs(kC[3])];
       H = hf.H; eH = hf.eH;
     } else {
       measMode = 'single';
       sf.eT = sf.eT.map((e) => Math.hypot(e, ONE_SIDE_T_SYS)); // see ONE_SIDE_T_SYS
       // calibrated shadow reference if it was taken on this side and distance
-      const cal = opts.calib && Math.abs(hf.sigma * hf.rhoBar / opts.calib.sr - 1) < 0.15 ? opts.calib : null;
-      est = cal ? estimateOneSide(J, hf, G, kC, sf.T, sf.eT, cal.err, cal.hRef) : estimateOneSide(J, hf, G, kC, sf.T, sf.eT);
+      const cal = opts.calib && Math.abs(hf.side * hf.meanDonutScale / opts.calib.sr - 1) < 0.15 ? opts.calib : null;
+      est = cal ? estimateOneSide(J, hf, parallax, kC, sf.T, sf.eT, cal.err, cal.hRef) : estimateOneSide(J, hf, parallax, kC, sf.T, sf.eT);
       C = est.C; eC = est.eC; sysC = est.sysC; calibrated = !!cal;
     }
   }
@@ -78,8 +78,8 @@ export function measure(samples, model, opts = {}) {
  */
 export function calibrate(frames, meas, model, side) {
   const one = frames.filter((f) => f.samples.length && Math.sign(f.focus) === side).flatMap((f) => f.samples);
-  const fo = one.length > 20 ? fitHoleFieldOneSide(one, model.scope, model.G) : null;
-  return fo && !fo.separable ? calibrateOneSide(model.J, estimate(model.J, meas, 'imaging'), fo, model.G, model.kC) : null;
+  const fo = one.length > 20 ? fitHoleFieldOneSide(one, model.scope, model.parallax) : null;
+  return fo && !fo.separable ? calibrateOneSide(model.J, estimate(model.J, meas, 'imaging'), fo, model.parallax, model.kC) : null;
 }
 
 export class CollimationSession {

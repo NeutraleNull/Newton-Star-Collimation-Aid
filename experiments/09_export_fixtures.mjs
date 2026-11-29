@@ -20,7 +20,7 @@ const toCs = (s) => ({
 // the analysis model does not know the back-focus error of the real telescope
 const model = { ...sc, ccBackfocusErr: 0 };
 const mod = makeModel(model);
-const { J, kC, G } = mod;
+const { J, kC, parallax: G } = mod;
 const mis = { pTiltX: 0.35e-3, pTiltY: -0.25e-3, sTiltX: 0.6e-3, sTiltY: -0.45e-3 };
 const base = new Newtonian(sc, mis);
 const truth = base.truth();

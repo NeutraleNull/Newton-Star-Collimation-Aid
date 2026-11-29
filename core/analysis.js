@@ -1,4 +1,21 @@
-// Image analysis: background, detection, donut fitting (rim, shadow, edge width).
+// Image analysis: finds the defocused stars ("donuts") in a frame and measures each one.
+// The C# port is nina/src/CollimationNewt.Core/Analysis/DonutAnalyzer.cs (circle fits: EdgeFitter.cs).
+//
+// Steps for one frame:
+//   1. Background: the sky level is estimated in 64×64-pixel cells (a robust estimate that stars cannot pull up),
+//      smoothed and subtracted. Its noise σ sets the detection threshold.
+//   2. Detection: on a lightly blurred copy, connected regions brighter than 3σ become candidates ("blobs").
+//      Too small, touching the edge, not round enough or saturated ones are dropped.
+//   3. Per donut: from its centre, 120 brightness profiles are read outwards. Where a profile falls to half the
+//      ring brightness is a point of the outer rim (the image of the primary's edge); where it rises to half
+//      on the inside is a point of the hole (the secondary's shadow). A circle (the rim: with a slight
+//      ellipticity) is fitted to each set of points; points cut away by vignetting are removed first.
+//   4. Result per donut: rim and hole centre and radius with their errors, and the width of the rim edge
+//      (a shaking telescope smears it; the shake protection uses that).
+//
+// Robust statistics used throughout: MAD (median absolute deviation) × 1.4826 = standard deviation of normal
+// noise; Tukey's biweight (1 − u²)² with u = residual / (4.685 · robust σ) gives outliers little or no weight.
+//
 // Pixel convention: pixel (i, j) covers [i, i+1) x [j, j+1); its centre is (i + 0.5, j + 0.5).
 
 // ---------- background ----------
@@ -262,7 +279,7 @@ export function fitCircle(xs, ys, iters = 8) {
     const mad = Math.max(1e-3, 1.4826 * ar[n >> 1]);
     const c = 4.685 * mad;
     used = 0;
-    for (let i = 0; i < n; i++) { const u = res[i] / c; w[i] = Math.abs(u) < 1 ? (1 - u * u) ** 2 : 0; if (w[i] > 0) used++; }
+    for (let i = 0; i < n; i++) { const u = res[i] / c, t = 1 - u * u; w[i] = Math.abs(u) < 1 ? t * t : 0; if (w[i] > 0) used++; } // Tukey's biweight
     // Gauss-Newton step
     const N = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], g = [0, 0, 0];
     for (let i = 0; i < n; i++) {

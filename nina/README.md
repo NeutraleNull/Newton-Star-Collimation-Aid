@@ -25,6 +25,7 @@ Test guide for beta testers (what to check, what to send back): [TESTING.md](TES
 - **Geometry:** secondary minor axis, distance secondary–focus (along the focuser), tube and focuser radius, coma corrector yes/no, camera rotation.
 - **Screws:** radius, thread pitch, position of screw A (primary) or 1 (secondary) in degrees from the focuser, direction of turn. The position is **not standardised**: primary seen from behind, + = clockwise; secondary seen from the front, + = counter-clockwise; 0° = towards the focuser. Set it so that the labels in the panel match your own telescope. The mirror drawings in the panel show the focuser as a ▼ mark “Focuser” on the dashed ring.
 - **Focuser:** direction (“increasing steps = move out”).
+- **Binning for the measurement:** 1×1 to 4×4 (default 2×2, the setting the measurement was studied with in simulation). 1×1 needs four times the memory and computing time; 3×3 and 4×4 need more defocus, which the measurement assistant suggests. If the camera does not offer the chosen binning, the plugin uses the next smaller one and says so. The optics line in the panel shows the binning in use.
 - **HTTP interface** on/off and port (default 1890); changes apply immediately.
 - **Language:** panel, options page, status lines and tips follow the language of N.I.N.A. (Options → General → Language): German if it is German, otherwise English; numbers with a decimal comma or point respectively.
 

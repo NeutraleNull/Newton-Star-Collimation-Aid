@@ -1,19 +1,30 @@
 // Port of core/solver.js: observables -> mirror tilts -> screw turns.
+//
+// In plain words: the ray tracer tells how much the measured quantities (C, H, T) change when one mirror is
+// tilted by a tiny amount about one axis. That gives a small linear model ("Jacobian"): measured − aligned =
+// Σ change-per-tilt × tilt. Solving it for the tilts (weighted least squares: precise measurements count more)
+// says how far each mirror is off. Undoing those tilts at three screws gives the turns in degrees.
+//
+// Controls (rad): pTiltX/Y primary, sTiltX/Y secondary, camTiltY/Z camera on the focuser.
 using CollimationNewt.Core.Fit;
 using CollimationNewt.Core.Optics;
 
 namespace CollimationNewt.Core.Solver;
 
-public sealed class JacobianColumn { public double[] C, H, T; }
+/// <summary>How the observables change per unit (rad) of one control: d(C)/d(control), d(H)/d(control), d(T)/d(control).</summary>
+public sealed class JacobianColumn { public Vec2 C, H, T; }
 
+/// <summary>The linear model of the telescope: the observables of the aligned state (RefC, RefH, RefT) and, per
+/// control (a mirror or camera tilt), how they change. Measured minus aligned = Σ column · tilt.</summary>
 public sealed class ModelJacobian {
     public Dictionary<string, JacobianColumn> Cols = new();
-    public double[] RefC, RefH, RefT;
+    public Vec2 RefC, RefH, RefT;
     public string[] Controls;
 }
 
+/// <summary>Measured observables and their errors; null = not measured.</summary>
 public sealed class Measurement {
-    public double[] C, H, T, EC, EH, ET;
+    public Vec2? C, H, T, EC, EH, ET;
 }
 
 public sealed class Estimate {
@@ -21,7 +32,8 @@ public sealed class Estimate {
     public string[] Controls;
     /// <summary>Covariance of the controls (rad^2), same order as <see cref="Controls"/>.</summary>
     public double[][] Cov;
-    public double[] C, EC; // implied coma-free point (one-side estimate)
+    /// <summary>Implied coma-free point and its error (one-side estimate only).</summary>
+    public Vec2? C, EC;
     public double SysC;
 }
 
@@ -34,9 +46,9 @@ public sealed record ScrewAdvice(string Label, double AngleDeg, double MM, doubl
 }
 
 /// <summary>Shadow reference calibrated from a measurement on both focus sides, for later one-side
-/// measurements on the side (and distance) with Sr = sigma * rhoBar (see <see cref="CollimationSolver.CalibrateOneSide"/>).</summary>
+/// measurements on the side (and distance) with Sr = σ·ρ̄ (see <see cref="CollimationSolver.CalibrateOneSide"/>).</summary>
 public sealed class ShadowCalibration {
-    public double[] HRef, DH;
+    public Vec2 HRef, DH;
     public double Sr, Err;
 }
 
@@ -47,35 +59,51 @@ public static class CollimationSolver {
     public static readonly string[] Secondary = { "sTiltX", "sTiltY" };
     public static readonly string[] Camera = { "camTiltY", "camTiltZ" };
 
-    /// <summary>Donut coma constant with a coma corrector: c0 = k C, k = 1.02 * 3(1-eps^2)/(16 N^2). Returns [-k,0,0,-k].</summary>
-    public static double[] DonutComaK(ScopeConfig sc) {
+    /// <summary>With a coma corrector the hole of every donut is shifted by c0 = k·C (C: coma-free point), with
+    /// k = 1.02 · 3(1−ε²)/(16 N²) (ε: secondary size / aperture, N: focal ratio; 1.02 from the simulator calibration).
+    /// Returned as the matrix −k·I.</summary>
+    public static Mat2 DonutComaK(ScopeConfig sc) {
         double n = sc.F / sc.D, eps = sc.SecMinor / sc.D;
         var k = 1.02 * 3 * (1 - eps * eps) / (16 * n * n);
-        return new[] { -k, 0, 0, -k };
+        return Mat2.Scale(-k);
     }
 
+    /// <summary>The linear model around <paramref name="state"/>: every control is moved by ±h and the exact ray trace
+    /// says how C, H and T change (central differences).</summary>
     public static ModelJacobian Jacobian(ScopeConfig sc, MisalignState state = null, string[] controls = null, double h = 2e-4) {
         state ??= MisalignState.Zero;
         controls ??= Primary.Concat(Secondary).Concat(Camera).ToArray();
         var j = new ModelJacobian { Controls = controls };
         foreach (var c in controls) {
-            var p = new Newtonian(sc, state.With(c, state.Get(c) + h)).ComputeTruth();
-            var m = new Newtonian(sc, state.With(c, state.Get(c) - h)).ComputeTruth();
-            double[] D(double[] a, double[] b) => new[] { (a[0] - b[0]) / (2 * h), (a[1] - b[1]) / (2 * h) };
-            j.Cols[c] = new JacobianColumn { C = D(p.C, m.C), H = D(p.H, m.H), T = D(p.T, m.T) };
+            var plus = new Newtonian(sc, state.With(c, state.Get(c) + h)).ComputeTruth();
+            var minus = new Newtonian(sc, state.With(c, state.Get(c) - h)).ComputeTruth();
+            Vec2 Slope(Vec2 a, Vec2 b) => (a - b) / (2 * h);
+            j.Cols[c] = new JacobianColumn { C = Slope(plus.C, minus.C), H = Slope(plus.H, minus.H), T = Slope(plus.T, minus.T) };
         }
         var r = new Newtonian(sc, state).ComputeTruth();
         j.RefC = r.C; j.RefH = r.H; j.RefT = r.T;
         return j;
     }
 
-    static Estimate SolveWeighted(string[] controls, List<double[]> rows, List<double> rhs, List<double> w) {
+    /// <summary>The equations of the solver: one per measured component, Σ rows[k][i]·tilt[i] ≈ rhs[k], weight w[k]
+    /// (1 / error²).</summary>
+    sealed class Equations {
+        public readonly List<double[]> Rows = new();
+        public readonly List<double> Rhs = new(), W = new();
+        public void Add(double[] row, double rhs, double weight) { Rows.Add(row); Rhs.Add(rhs); W.Add(weight); }
+    }
+
+    /// <summary>Weighted least squares for the tilts of <paramref name="controls"/>, with their covariance.</summary>
+    static Estimate SolveWeighted(string[] controls, Equations eq) {
         int m = controls.Length;
         var a = new double[m][]; for (int i = 0; i < m; i++) a[i] = new double[m];
         var b = new double[m];
-        for (int k = 0; k < rows.Count; k++) for (int i = 0; i < m; i++) { b[i] += w[k] * rows[k][i] * rhs[k]; for (int jj = 0; jj < m; jj++) a[i][jj] += w[k] * rows[k][i] * rows[k][jj]; }
+        for (int k = 0; k < eq.Rows.Count; k++) {
+            double w = eq.W[k], y = eq.Rhs[k]; var row = eq.Rows[k];
+            for (int i = 0; i < m; i++) { b[i] += w * row[i] * y; for (int jj = 0; jj < m; jj++) a[i][jj] += w * row[i] * row[jj]; }
+        }
         var x = LinAlg.Solve(a, b);
-        var cov = Enumerable.Range(0, m).Select(i => LinAlg.Solve(a, Enumerable.Range(0, m).Select(jj => i == jj ? 1.0 : 0).ToArray())).ToArray();
+        var cov = LinAlg.Inverse(a);
         var e = new Estimate { Controls = controls, Cov = cov };
         for (int i = 0; i < m; i++) { e.Est[controls[i]] = x[i]; e.Err[controls[i]] = Math.Sqrt(Math.Max(0, cov[i][i])); }
         return e;
@@ -85,20 +113,20 @@ public static class CollimationSolver {
     public static Estimate Estimate(ModelJacobian j, Measurement meas, string mode = "imaging") {
         var controls = mode == "full" ? Primary.Concat(Secondary).Concat(Camera).ToArray() : Primary.Concat(Secondary).ToArray();
         var obs = mode == "imaging" ? new[] { "C", "T" } : mode == "mech" ? new[] { "C", "H" } : new[] { "C", "H", "T" };
-        var rows = new List<double[]>(); var rhs = new List<double>(); var w = new List<double>();
+        var eq = new Equations();
         foreach (var o in obs) {
-            var val = o == "C" ? meas.C : o == "H" ? meas.H : meas.T;
-            var err = o == "C" ? meas.EC : o == "H" ? meas.EH : meas.ET;
-            var rf = o == "C" ? j.RefC : o == "H" ? j.RefH : j.RefT;
-            if (val == null) continue;
+            var (value, err, aligned, column, defaultErr) = o switch {
+                "C" => (meas.C, meas.EC, j.RefC, (Func<JacobianColumn, Vec2>)(c => c.C), 0.05),
+                "H" => (meas.H, meas.EH, j.RefH, c => c.H, 0.05),
+                _ => (meas.T, meas.ET, j.RefT, c => c.T, 1e-4),
+            };
+            if (value is not Vec2 v) continue;
             for (int k = 0; k < 2; k++) {
-                rows.Add(controls.Select(c => (o == "C" ? j.Cols[c].C : o == "H" ? j.Cols[c].H : j.Cols[c].T)[k]).ToArray());
-                rhs.Add(val[k] - rf[k]);
-                var e = err?[k] ?? (o == "T" ? 1e-4 : 0.05);
-                w.Add(1 / (e * e));
+                var e = err?[k] ?? defaultErr;
+                eq.Add(controls.Select(c => column(j.Cols[c])[k]).ToArray(), v[k] - aligned[k], 1 / (e * e));
             }
         }
-        return SolveWeighted(controls, rows, rhs, w);
+        return SolveWeighted(controls, eq);
     }
 
     /// <summary>One focus side, one distance: the field tilt T from the donut-size gradient carries a systematic
@@ -107,36 +135,39 @@ public static class CollimationSolver {
     /// 0.25 mrad. Added in quadrature to each component of eT (rad).</summary>
     public const double OneSideTSys = 0.35e-3;
 
-    /// <summary>One focus side, one distance: observable d0 = sigma rhoBar g0 + c0 = -sigma rhoBar G H + k C (needs the model's shadow reference).
+    /// <summary>The one-side observable d0 = −σρ̄·G·H + k·C for shadow point <paramref name="h"/> and coma-free point
+    /// <paramref name="c"/> (G: parallax, k: donut coma constant).</summary>
+    static Vec2 CombinedOffset(Mat2 parallax, double signedScale, double k, Vec2 h, Vec2 c) => -signedScale * (parallax * h) + k * c;
+
+    /// <summary>One focus side, one distance: observable d0 = σρ̄·g0 + c0 = −σρ̄·G·H + k·C (needs the model's shadow reference).
     /// <paramref name="hRef"/>: calibrated shadow reference of the aligned state (from <see cref="CalibrateOneSide"/>) instead of the
     /// bare model's J.RefH; <paramref name="hSys"/> is then that calibration's error (mm on the sensor).</summary>
-    public static Estimate EstimateOneSide(ModelJacobian j, OneSideResult fit, double[] G, double[] kC, double[] T, double[] eT, double hSys = 0.7, double[] hRef = null) {
+    public static Estimate EstimateOneSide(ModelJacobian j, OneSideResult fit, Mat2 parallax, Mat2 kC, Vec2 T, Vec2 eT, double hSys = 0.7, Vec2? hRef = null) {
         var controls = Primary.Concat(Secondary).ToArray();
-        var k = -kC[0];
-        var sr = fit.Sigma * fit.RhoBar;
-        double[] GH(double[] h) => new[] { G[0] * h[0] + G[1] * h[1], G[2] * h[0] + G[3] * h[1] };
-        var dRef = GH(hRef ?? j.RefH).Select((v, i) => -sr * v + k * j.RefC[i]).ToArray();
-        var sysD = Math.Abs(sr) * Math.Sqrt(G[0] * G[0] + G[1] * G[1]) * hSys;
-        var rows = new List<double[]>(); var rhs = new List<double>(); var w = new List<double>();
+        var k = -kC.XX;
+        var sr = fit.Side * fit.MeanDonutScale;
+        var d0 = fit.CombinedOffset.Value; var ed0 = fit.CombinedOffsetErr.Value;
+        var aligned = CombinedOffset(parallax, sr, k, hRef ?? j.RefH, j.RefC);
+        // the model's shadow position is uncertain by hSys on the sensor: that much error in d0
+        var sysD = Math.Abs(sr) * Math.Sqrt(parallax.XX * parallax.XX + parallax.XY * parallax.XY) * hSys;
+        var eq = new Equations();
+        for (int i = 0; i < 2; i++)
+            eq.Add(controls.Select(c => CombinedOffset(parallax, sr, k, j.Cols[c].H, j.Cols[c].C)[i]).ToArray(), d0[i] - aligned[i], 1 / (ed0[i] * ed0[i] + sysD * sysD));
         for (int i = 0; i < 2; i++) {
-            rows.Add(controls.Select(c => -sr * GH(j.Cols[c].H)[i] + k * j.Cols[c].C[i]).ToArray());
-            rhs.Add(fit.D0[i] - dRef[i]);
-            w.Add(1 / (fit.ED0[i] * fit.ED0[i] + sysD * sysD));
+            var e = Math.Max(eT[i], 2e-5);
+            eq.Add(controls.Select(c => j.Cols[c].T[i]).ToArray(), T[i] - j.RefT[i], 1 / (e * e));
         }
-        for (int i = 0; i < 2; i++) {
-            rows.Add(controls.Select(c => j.Cols[c].T[i]).ToArray());
-            rhs.Add(T[i] - j.RefT[i]);
-            var e = Math.Max(eT[i], 2e-5); w.Add(1 / (e * e));
-        }
-        var est = SolveWeighted(controls, rows, rhs, w);
+        var est = SolveWeighted(controls, eq);
         // implied coma-free point and its error with the full control covariance (the controls are correlated)
-        est.C = new[] { 0, 1 }.Select(i => j.RefC[i] + controls.Sum(c => j.Cols[c].C[i] * est.Est[c])).ToArray();
-        est.EC = new[] { 0, 1 }.Select(i => {
+        double ImpliedC(int i) { double v = j.RefC[i], s = 0; foreach (var c in controls) s += j.Cols[c].C[i] * est.Est[c]; return v + s; }
+        double ImpliedCErr(int i) {
             double v = 0;
             for (int a = 0; a < controls.Length; a++)
                 for (int b = 0; b < controls.Length; b++) v += j.Cols[controls[a]].C[i] * est.Cov[a][b] * j.Cols[controls[b]].C[i];
             return Math.Sqrt(Math.Max(0, v));
-        }).ToArray();
+        }
+        est.C = new Vec2(ImpliedC(0), ImpliedC(1));
+        est.EC = new Vec2(ImpliedCErr(0), ImpliedCErr(1));
         est.SysC = sysD / k;
         return est;
     }
@@ -147,25 +178,19 @@ public static class CollimationSolver {
     /// from the both-side measurement (C and T, "imaging"). The one-side observable d0 is predicted from est with the
     /// model (as in <see cref="EstimateOneSide"/>); the difference to the measured d0 is the model error (secondary
     /// offset, holder silhouette, camera tilt absorbed in "imaging" mode, definition of the shadow centre). It stays
-    /// constant to first order while the screws are turned. Valid for this focus side and distance (Sr = sigma * rhoBar).</summary>
-    public static ShadowCalibration CalibrateOneSide(ModelJacobian j, Estimate est, OneSideResult fitOne, double[] G, double[] kC) {
-        var k = -kC[0];
-        var sr = fitOne.Sigma * fitOne.RhoBar;
-        double[] GH(double[] h) => new[] { G[0] * h[0] + G[1] * h[1], G[2] * h[0] + G[3] * h[1] };
-        var pred = new double[2];
-        for (int i = 0; i < 2; i++) {
-            double t = 0;
-            foreach (var c in est.Controls) t += (-sr * GH(j.Cols[c].H)[i] + k * j.Cols[c].C[i]) * est.Est[c];
-            pred[i] = -sr * GH(j.RefH)[i] + k * j.RefC[i] + t;
-        }
-        double dd0 = fitOne.D0[0] - pred[0], dd1 = fitOne.D0[1] - pred[1];
-        // hRef with -sr*G*(hRef - J.RefH) = dd
-        var det = G[0] * G[3] - G[1] * G[2];
-        double gi0 = G[3] / det, gi1 = -G[1] / det, gi2 = -G[2] / det, gi3 = G[0] / det;
-        var dh = new[] { -(gi0 * dd0 + gi1 * dd1) / sr, -(gi2 * dd0 + gi3 * dd1) / sr };
+    /// constant to first order while the screws are turned. Valid for this focus side and distance (Sr = σ·ρ̄).</summary>
+    public static ShadowCalibration CalibrateOneSide(ModelJacobian j, Estimate est, OneSideResult fitOne, Mat2 parallax, Mat2 kC) {
+        var k = -kC.XX;
+        var sr = fitOne.Side * fitOne.MeanDonutScale;
+        var t = Vec2.Zero;
+        foreach (var c in est.Controls) t += CombinedOffset(parallax, sr, k, j.Cols[c].H, j.Cols[c].C) * est.Est[c];
+        var predicted = CombinedOffset(parallax, sr, k, j.RefH, j.RefC) + t;
+        var dd = fitOne.CombinedOffset.Value - predicted;
+        // the shadow-reference shift dh that explains it: −σρ̄·G·dh = dd
+        var dh = -(parallax.Inverse() * dd) / sr;
         // error in shadow-reference units from the d0 noise of the calibration frames
-        var ed = Math.Sqrt(fitOne.ED0[0] * fitOne.ED0[0] + fitOne.ED0[1] * fitOne.ED0[1]) / Math.Abs(sr) / Math.Sqrt(G[0] * G[0] + G[1] * G[1]);
-        return new ShadowCalibration { HRef = new[] { j.RefH[0] + dh[0], j.RefH[1] + dh[1] }, DH = dh, Sr = sr, Err = Math.Max(0.02, 1.5 * ed) };
+        var ed = fitOne.CombinedOffsetErr.Value.Length / Math.Abs(sr) / Math.Sqrt(parallax.XX * parallax.XX + parallax.XY * parallax.XY);
+        return new ShadowCalibration { HRef = j.RefH + dh, DH = dh, Sr = sr, Err = Math.Max(0.02, 1.5 * ed) };
     }
 
     /// <summary>Plate tilt -> axial displacement at each screw (rotation Ry(ay)Rx(ax): dz = ax*y - ay*x). Piston-free unless a screw is fixed.</summary>

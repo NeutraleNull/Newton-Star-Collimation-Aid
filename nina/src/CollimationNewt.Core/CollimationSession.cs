@@ -57,7 +57,8 @@ public sealed class SessionResult {
         TipsByLang.TryGetValue(AdvisorTexts.Normalize(lang), out var t) ? t : Tips;
 }
 
-/// <summary>Not thread-safe: call AddFrame / Reset / ClearWindow / SetScope from one thread at a time.</summary>
+/// <summary>Not thread-safe: call AddFrame / Reset / ClearWindow / SetScope / ReleaseBuffers from one thread at a time
+/// (ReleaseBuffers only between frames, never while AddFrame runs).</summary>
 public sealed class CollimationSession {
     /// <summary>|focus| below this (mm) counts as "in focus": no donuts, only the defocus tip.</summary>
     public const double NearFocusMM = 0.3;
@@ -87,23 +88,27 @@ public sealed class CollimationSession {
     /// inwards first, focuser direction reversed). Applied to every later frame of this session.</summary>
     public int FocusSign { get; private set; } = 1;
 
-    ModelJacobian _j; double[] _kC, _g;
+    ModelJacobian _j;
+    /// <summary>Donut coma constant (−k·I) and shadow parallax G of the optical model.</summary>
+    Mat2 _kC, _parallax;
     /// <summary>Hole slopes of recent used frames with their side (session orientation): references for ReadSide.
     /// They survive a window restart: a turned screw moves the shadow as a whole, not its parallax.</summary>
-    readonly List<(HoleSlope Slope, int Sigma)> _sideRefs = new();
+    readonly List<(HoleSlope Slope, int Side)> _sideRefs = new();
     const int SideRefs = 8;
     readonly List<(int Id, double Focus, double Exp, List<DonutSample> Samples, FrameStats Stats)> _frames = new();
     int _frameNo;
+    /// <summary>Working memory of the frame analysis, reused from frame to frame (see <see cref="FrameBuffers"/>).</summary>
+    readonly FrameBuffers _buffers = new();
 
     public CollimationSession(ScopeConfig scope) { SetScope(scope); }
 
-    /// <summary>Recomputes the optical model (Jacobian ~1 s). Call when telescope/camera settings change.
+    /// <summary>Recomputes the optical model (a few ms). Call when telescope/camera settings change.
     /// Drops the frames and the shadow calibration (the model changed).</summary>
     public void SetScope(ScopeConfig scope) {
         Scope = scope;
         _j = CollimationSolver.Jacobian(scope);
         _kC = CollimationSolver.DonutComaK(scope);
-        _g = FieldFit.TheoryG(scope);
+        _parallax = FieldFit.TheoryG(scope);
         Calibration = null;
         FocusSign = 1;
         _sideRefs.Clear();
@@ -117,6 +122,10 @@ public sealed class CollimationSession {
     /// <summary>Forget the frames only (new measurement window, e.g. phase 1 restarted).</summary>
     public void ClearWindow() => _frames.Clear();
 
+    /// <summary>Hands the frame analysis' working memory back (about three frame-sized float arrays) when no frames are
+    /// coming for a while, e.g. after a run stopped. The next frame allocates it again.</summary>
+    public void ReleaseBuffers() => _buffers.Release();
+
     /// <summary>Frames in the window with donut samples on this side of focus (sign +1 or -1).</summary>
     public int AcceptedFrames(int sign) => _frames.Count(f => f.Samples.Count > 0 && Math.Sign(f.Focus) * FocusSign == sign);
 
@@ -128,15 +137,15 @@ public sealed class CollimationSession {
     /// be kept for one-side measurements (automatic workflow: its home side). Null: the side of this frame.</param>
     public SessionResult AddFrame(float[] data, int width, int height, double focusMM, double exposureS, int? calibrationSide = null) {
         bool nearFocus = Math.Abs(focusMM) < NearFocusMM;
-        var an = DonutAnalyzer.AnalyseFrame(data, width, height);
+        var an = DonutAnalyzer.AnalyseFrame(data, width, height, buffers: _buffers);
         // ---- which side of focus: the caller's view (fc), corrected from the frame itself with ReadSide ----
         double fc = focusMM;
         bool sideChanged = false, sideUnclear = false;
         FocusSideReading reading = null;
         HoleSlope slope = nearFocus ? null : FieldFit.FitHoleSlope(FieldFit.DonutSamples(an, _frameNo, fc, PixMM), Scope);
         if (ReadSide && !nearFocus && _sideRefs.Count > 0) {
-            var refs = _sideRefs.Select(r => (r.Slope, r.Sigma)).ToList();
-            reading = slope == null ? null : FieldFit.ReadFocusSide(slope, refs, _g, Scope.Cc ? double.PositiveInfinity : 1.35);
+            var refs = _sideRefs.Select(r => (r.Slope, r.Side)).ToList();
+            reading = slope == null ? null : FieldFit.ReadFocusSide(slope, refs, _parallax, Scope.Cc ? double.PositiveInfinity : 1.35);
             int callerSide = Math.Sign(fc) * FocusSign; // the side in the session's orientation
             if (reading?.Side is int sd && sd != 0) { if (sd != callerSide) { fc = -fc; sideChanged = true; } }
             // with a coma corrector the reading is reliable: undecided means refocusing is in progress. Without one
@@ -144,7 +153,7 @@ public sealed class CollimationSession {
             else sideUnclear = Scope.Cc;
         }
         var res = new SessionResult {
-            FrameNo = _frameNo + 1, Focus = fc, Stats = an.Stats, HRef = _j.RefH,
+            FrameNo = _frameNo + 1, Focus = fc, Stats = an.Stats, HRef = _j.RefH.ToArray(),
             SideChanged = sideChanged, SideUnclear = sideUnclear, SideReading = reading,
         };
         (res.TolC, res.TolT) = CollimationSolver.Tolerance(Scope, DesignSeeingArcsec);
@@ -178,9 +187,9 @@ public sealed class CollimationSession {
             FocusSign = -FocusSign;
             for (int i = 0; i < _frames.Count; i++) {
                 var fr = _frames[i];
-                _frames[i] = (fr.Id, -fr.Focus, fr.Exp, fr.Samples.Select(x => x with { Sigma = -x.Sigma }).ToList(), fr.Stats);
+                _frames[i] = (fr.Id, -fr.Focus, fr.Exp, fr.Samples.Select(x => x with { Side = -x.Side }).ToList(), fr.Stats);
             }
-            for (int i = 0; i < _sideRefs.Count; i++) _sideRefs[i] = (_sideRefs[i].Slope, -_sideRefs[i].Sigma);
+            for (int i = 0; i < _sideRefs.Count; i++) _sideRefs[i] = (_sideRefs[i].Slope, -_sideRefs[i].Side);
             Calibration = null; // made with the wrong sides
             Evaluate(res, calibrationSide);
             res.SidesSwapped = true;
@@ -208,71 +217,78 @@ public sealed class CollimationSession {
         res.CcComa = res.CcComaErr = res.FocusMeasured = null; res.SysC = 0; res.CalibrationUsed = false; res.Orientation = null;
         var all = _frames.SelectMany(f => f.Samples).ToList();
         var sides = _frames.Where(f => f.Samples.Count > 0).Select(f => Math.Sign(f.Focus)).Distinct().Count();
-        if (all.Count > 20) {
-            var sf = FieldFit.FitSizeField(all, Scope);
-            if (sf != null) {
-                Estimate est = null;
-                double[] eT = sf.ET;
-                if (sides == 2) {
-                    var hf = FieldFit.FitHoleField(all, Scope, isoK: Scope.Cc);
-                    if (hf != null) {
-                        res.MeasMode = "both";
-                        res.C = Scope.Cc ? new[] { -hf.C0[0] / _kC[0], -hf.C0[1] / _kC[3] } : hf.C;
-                        res.EC = Scope.Cc ? new[] { hf.EC0[0] / Math.Abs(_kC[0]), hf.EC0[1] / Math.Abs(_kC[3]) } : hf.EC;
-                        res.H = hf.H; res.EH = hf.EH;
-                        res.Orientation = FieldFit.FocusOrientation(hf.G, _g);
-                        if (Scope.Cc && hf.EK.HasValue) { res.CcComa = hf.K[0] / _kC[0]; res.CcComaErr = hf.EK / Math.Abs(_kC[0]); }
-                    }
+        if (all.Count <= 20) { res.Calibrated = Calibration != null; res.CalErr = Calibration?.Err; return; }
+        var sf = FieldFit.FitSizeField(all, Scope);
+        if (sf == null) { res.Calibrated = Calibration != null; res.CalErr = Calibration?.Err; return; }
+        double k = _kC.XX; // −(donut coma constant): with a corrector the hole offset c0 = −k·C
+        Estimate est = null;
+        Vec2? c = null, ec = null, h = null, eh = null;
+        Vec2 eT = sf.ET;
+        if (sides == 2) {
+            // both sides of focus: shadow and coma separate directly
+            var hf = FieldFit.FitHoleField(all, Scope, radialComaOnly: Scope.Cc);
+            if (hf != null) {
+                res.MeasMode = "both";
+                if (Scope.Cc) {
+                    c = new Vec2(-hf.ComaOffset.X / _kC.XX, -hf.ComaOffset.Y / _kC.YY);
+                    ec = new Vec2(hf.ComaOffsetErr.X / Math.Abs(_kC.XX), hf.ComaOffsetErr.Y / Math.Abs(_kC.YY));
+                } else { c = hf.C; ec = hf.EC; }
+                h = hf.H; eh = hf.EH;
+                res.Orientation = FieldFit.FocusOrientation(hf.Parallax, _parallax);
+                if (Scope.Cc && hf.ComaGradientErr.HasValue) { res.CcComa = hf.ComaGradient.XX / k; res.CcComaErr = hf.ComaGradientErr / Math.Abs(k); }
+            }
+        } else {
+            var hf = FieldFit.FitHoleFieldOneSide(all, Scope, _parallax);
+            if (hf != null) {
+                res.CcComa = hf.RadialComa / k; res.CcComaErr = hf.RadialComaErr / Math.Abs(k);
+                if (hf.Separable) {
+                    // one side, two donut sizes: shadow (scales with the size) and coma (does not) separate
+                    res.MeasMode = "two";
+                    c = new Vec2(-hf.ComaOffset.Value.X / _kC.XX, -hf.ComaOffset.Value.Y / _kC.YY);
+                    ec = new Vec2(hf.ComaOffsetErr.Value.X / Math.Abs(_kC.XX), hf.ComaOffsetErr.Value.Y / Math.Abs(_kC.YY));
+                    h = hf.H; eh = hf.EH;
                 } else {
-                    var hf = FieldFit.FitHoleFieldOneSide(all, Scope, _g);
-                    if (hf != null) {
-                        res.CcComa = hf.KIso / _kC[0]; res.CcComaErr = hf.EK / Math.Abs(_kC[0]);
-                        if (hf.Separable) {
-                            res.MeasMode = "two";
-                            res.C = new[] { -hf.C0[0] / _kC[0], -hf.C0[1] / _kC[3] };
-                            res.EC = new[] { hf.EC0[0] / Math.Abs(_kC[0]), hf.EC0[1] / Math.Abs(_kC[3]) };
-                            res.H = hf.H; res.EH = hf.EH;
-                        } else {
-                            res.MeasMode = "single";
-                            // one side: T has a state-dependent systematic error (see OneSideTSys)
-                            eT = eT.Select(e => Math.Sqrt(e * e + CollimationSolver.OneSideTSys * CollimationSolver.OneSideTSys)).ToArray();
-                            // with a calibrated shadow reference (both sides measured earlier, same side and
-                            // distance) instead of the bare model
-                            var cal = Calibration != null && Math.Abs(hf.Sigma * hf.RhoBar / Calibration.Sr - 1) < 0.15 ? Calibration : null;
-                            est = cal != null
-                                ? CollimationSolver.EstimateOneSide(_j, hf, _g, _kC, sf.T, eT, cal.Err, cal.HRef)
-                                : CollimationSolver.EstimateOneSide(_j, hf, _g, _kC, sf.T, eT);
-                            res.CalibrationUsed = cal != null;
-                            res.C = est.C; res.EC = est.EC; res.SysC = est.SysC;
-                        }
-                    }
-                }
-                if (res.C != null) {
-                    res.T = sf.T; res.ET = eT.Select(e => Math.Max(e, 2e-5)).ToArray(); res.Curv = sf.Curv;
-                    var corner = Math.Sqrt(Scope.Nx * (double)Scope.Nx + Scope.Ny * (double)Scope.Ny) / 2 * Scope.Pixel * 1e-3;
-                    res.CornerDefocusMM = sf.Curv * corner * corner;
-                    if (sf.Focus.Count > 0) res.FocusMeasured = sf.Focus[^1].Focus * FocusSign;
-                    if (!Scope.Cc) { res.CcComa = null; res.CcComaErr = null; }
-                    // error floors as in the JS meas object (0.01 mm, 0.03 mm, 2e-5 rad); the result carries the floored values
-                    res.EC = res.EC.Select(e => Math.Max(e, 0.01)).ToArray();
-                    res.EH = res.EH?.Select(e => Math.Max(e, 0.03)).ToArray();
-                    var meas = new Measurement { C = res.C, H = res.H, T = res.T, EC = res.EC, EH = res.EH, ET = res.ET };
-                    est ??= CollimationSolver.Estimate(_j, meas, res.MeasMode == "both" && Mode == "full" ? "full" : "imaging");
-                    // both focus sides measured: calibrate the shadow reference for later one-side measurements
-                    // on the side that will be kept (automatic: the home side; manual: the current side)
-                    if (res.MeasMode == "both") {
-                        int side = calibrationSide is int cs && cs != 0 ? Math.Sign(cs) * FocusSign : res.Focus * FocusSign < 0 ? -1 : 1;
-                        var one = _frames.Where(f => f.Samples.Count > 0 && Math.Sign(f.Focus) == side).SelectMany(f => f.Samples).ToList();
-                        var fo = one.Count > 20 ? FieldFit.FitHoleFieldOneSide(one, Scope, _g) : null;
-                        if (fo != null && !fo.Separable) Calibration = CollimationSolver.CalibrateOneSide(_j, CollimationSolver.Estimate(_j, meas, "imaging"), fo, _g, _kC);
-                    }
-                    res.Estimate = est;
-                    res.Advice = CollimationSolver.Correction(Scope, est.Est);
-                    var errAdv = CollimationSolver.Correction(Scope, est.Err);
-                    for (int i = 0; i < res.Advice.Primary.Count; i++) res.Advice.Primary[i].ErrDeg = Math.Abs(errAdv.Primary[i].Deg);
-                    for (int i = 0; i < res.Advice.Secondary.Count; i++) res.Advice.Secondary[i].ErrDeg = Math.Abs(errAdv.Secondary[i].Deg);
+                    res.MeasMode = "single";
+                    // one side: T has a state-dependent systematic error (see OneSideTSys)
+                    eT = eT.Map(e => Math.Sqrt(e * e + CollimationSolver.OneSideTSys * CollimationSolver.OneSideTSys));
+                    // with a calibrated shadow reference (both sides measured earlier, same side and
+                    // distance) instead of the bare model
+                    var cal = Calibration != null && Math.Abs(hf.Side * hf.MeanDonutScale / Calibration.Sr - 1) < 0.15 ? Calibration : null;
+                    est = cal != null
+                        ? CollimationSolver.EstimateOneSide(_j, hf, _parallax, _kC, sf.T, eT, cal.Err, cal.HRef)
+                        : CollimationSolver.EstimateOneSide(_j, hf, _parallax, _kC, sf.T, eT);
+                    res.CalibrationUsed = cal != null;
+                    c = est.C; ec = est.EC; res.SysC = est.SysC;
                 }
             }
+        }
+        res.H = h?.ToArray(); res.EH = eh?.ToArray(); // kept even without a coma-free point (as in the JS session)
+        if (c is Vec2 cv) {
+            var et = eT.Map(e => Math.Max(e, 2e-5));
+            res.Curv = sf.Curv;
+            var corner = Math.Sqrt(Scope.Nx * (double)Scope.Nx + Scope.Ny * (double)Scope.Ny) / 2 * Scope.Pixel * 1e-3;
+            res.CornerDefocusMM = sf.Curv * corner * corner;
+            if (sf.Focus.Count > 0) res.FocusMeasured = sf.Focus[^1].Focus * FocusSign;
+            if (!Scope.Cc) { res.CcComa = null; res.CcComaErr = null; }
+            // error floors as in the JS meas object (0.01 mm, 0.03 mm, 2e-5 rad); the result carries the floored values
+            var ecv = ec.Value.Map(e => Math.Max(e, 0.01));
+            var ehv = eh?.Map(e => Math.Max(e, 0.03));
+            var meas = new Measurement { C = cv, H = h, T = sf.T, EC = ecv, EH = ehv, ET = et };
+            res.C = cv.ToArray(); res.EC = ecv.ToArray(); res.EH = ehv?.ToArray(); res.T = sf.T.ToArray(); res.ET = et.ToArray();
+            est ??= CollimationSolver.Estimate(_j, meas, res.MeasMode == "both" && Mode == "full" ? "full" : "imaging");
+            // both focus sides measured: calibrate the shadow reference for later one-side measurements
+            // on the side that will be kept (automatic: the home side; manual: the current side)
+            if (res.MeasMode == "both") {
+                int side = calibrationSide is int cs && cs != 0 ? Math.Sign(cs) * FocusSign : res.Focus * FocusSign < 0 ? -1 : 1;
+                var one = _frames.Where(f => f.Samples.Count > 0 && Math.Sign(f.Focus) == side).SelectMany(f => f.Samples).ToList();
+                var fo = one.Count > 20 ? FieldFit.FitHoleFieldOneSide(one, Scope, _parallax) : null;
+                if (fo != null && !fo.Separable) Calibration = CollimationSolver.CalibrateOneSide(_j, CollimationSolver.Estimate(_j, meas, "imaging"), fo, _parallax, _kC);
+            }
+            res.Estimate = est;
+            res.Advice = CollimationSolver.Correction(Scope, est.Est);
+            var errAdv = CollimationSolver.Correction(Scope, est.Err);
+            for (int i = 0; i < res.Advice.Primary.Count; i++) res.Advice.Primary[i].ErrDeg = Math.Abs(errAdv.Primary[i].Deg);
+            for (int i = 0; i < res.Advice.Secondary.Count; i++) res.Advice.Secondary[i].ErrDeg = Math.Abs(errAdv.Secondary[i].Deg);
         }
         res.Calibrated = Calibration != null;
         res.CalErr = Calibration?.Err;

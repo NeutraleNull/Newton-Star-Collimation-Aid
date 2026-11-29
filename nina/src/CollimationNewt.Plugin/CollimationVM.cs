@@ -127,7 +127,7 @@ public class CollimationVM : DockableVM {
         Title = S["title"];
         UpdateFlow();
         RaisePropertyChanged(nameof(StatusText));
-        OpticsText = Optics != null ? S.F("optics", Optics.Describe(S.Lang)) : S["opticsInit"];
+        OpticsText = Optics != null ? S.F("optics", Optics.Describe(S.Lang), _captureBin) : S["opticsInit"];
         if (LastResult != null && _lastScope != null) Show(LastResult, _lastPreviewSource, _lastScope);
         else UpdateWorkflowTexts();
     });
@@ -408,7 +408,7 @@ public class CollimationVM : DockableVM {
         _stepCal = new FocusStepCalibrator(probe, probe * 64, guessUm);
         // step size learned in an earlier run: go straight to ±defocus, the first frame confirms it
         if (Settings.LearnedStepUm > 0) _stepCal.Seed(Settings.LearnedStepUm);
-        _probeFailNotified = false; _autoDefocusChanges = 0;
+        _probeFailNotified = false; _autoDefocusChanges = 0; _binningClampNotified = false;
         // a new run in the automatic workflow is a new measurement: phase 1 around the (new) focus position
         bool auto = hasFocuser && Settings.Workflow == 0;
         // distance = the defocus setting; home side = extrafocal (the run starts in focus)
@@ -489,7 +489,7 @@ public class CollimationVM : DockableVM {
                 if (_resetRequested) { _resetRequested = false; _session?.Reset(); }
 
                 // ---- capture ----
-                short bin = (short)Math.Max(1, Settings.Binning);
+                short bin = CaptureBinning(cam);
                 double expS = Settings.ExposureSeconds;
                 var seq = new CaptureSequence(expS, CaptureSequence.ImageTypes.SNAPSHOT, null, new BinningMode(bin, bin), 1);
                 var fNow = focusMM;
@@ -508,7 +508,7 @@ public class CollimationVM : DockableVM {
                 var scope = Settings.ToScope(optics, bin, w, h);
                 var key = ModelKey(scope);
                 Optics = optics;
-                OpticsText = S.F("optics", optics.Describe(S.Lang));
+                OpticsText = S.F("optics", optics.Describe(S.Lang), bin);
                 if (_session == null || key != _scopeKey) {
                     if (optics.UsesDefaults) Notification.ShowWarning(S["nDefaults"]);
                     SetStatus("stModel");
@@ -602,6 +602,9 @@ public class CollimationVM : DockableVM {
                 SetStatus("stReturning");
                 try { await _focuser.MoveFocuser(zero, CancellationToken.None); CurrentFocusMM = 0; } catch (Exception ex) { Logger.Error(ex); }
             }
+            // no frames until the next start: hand the frame-sized working memory back (before a new start is possible)
+            _session?.ReleaseBuffers();
+            _frameBuf = null;
             IsRunning = false;
             SetStatus("stStopped");
             try { _status.StatusUpdate(new ApplicationStatus { Source = Title, Status = "" }); } catch (Exception ex) { Logger.Error(ex); }
@@ -635,6 +638,26 @@ public class CollimationVM : DockableVM {
     const double DefaultStepUm = 1;
     FocusStepCalibrator _stepCal = new(1, 64, DefaultStepUm);
     bool _probeFailNotified;
+    bool _binningClampNotified;
+    /// <summary>Binning of the latest frame (for the optics line).</summary>
+    int _captureBin = 1;
+
+    /// <summary>The binning from the options, or the largest square binning below it that the camera offers
+    /// (a camera without a list of modes gets the setting as it is).</summary>
+    short CaptureBinning(NINA.Equipment.Equipment.MyCamera.CameraInfo cam) {
+        int want = Settings.Binning, use = want;
+        var offered = cam.BinningModes?.Where(m => m.X == m.Y).Select(m => (int)m.X).ToList();
+        if (offered is { Count: > 0 } && !offered.Contains(want)) {
+            use = offered.Where(b => b < want).DefaultIfEmpty(offered.Min()).Max();
+            if (!_binningClampNotified) {
+                _binningClampNotified = true;
+                Logger.Warning($"Newton-Kollimation: Kamera bietet kein {want}x{want}-Binning, gemessen wird mit {use}x{use}");
+                Notification.ShowWarning(S.F("nBinningClamped", want, use));
+            }
+        }
+        _captureBin = use;
+        return (short)use;
+    }
     int _autoDefocusChanges;
 
     /// <summary>Hands the frame to N.I.N.A.'s image view (fire and forget, failures only logged).</summary>
@@ -643,7 +666,7 @@ public class CollimationVM : DockableVM {
             t => Logger.Warning($"Newton-Kollimation: Bild nicht an N.I.N.A. übergeben: {t.Exception?.GetBaseException().Message}"),
             CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
 
-    /// <summary>Everything the optical model depends on: a change rebuilds the session (Jacobian ~1 s).</summary>
+    /// <summary>Everything the optical model depends on: a change rebuilds the session (optical model, a few ms).</summary>
     static string ModelKey(ScopeConfig s) {
         static string Screw(Screws x) => FormattableString.Invariant($"{x.Radius}/{x.Pitch}/{string.Join(";", x.Angles.Select(a => a.ToString(CultureInfo.InvariantCulture)))}");
         return FormattableString.Invariant(

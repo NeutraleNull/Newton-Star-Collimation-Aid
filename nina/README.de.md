@@ -25,6 +25,7 @@ Testanleitung für Beta-Tester (was prüfen, was zurückschicken): [TESTEN.md](T
 - **Geometrie:** Fangspiegel-Kleinachse, Abstand Fangspiegel–Fokus (entlang Auszug), Tubus- und Auszugradius, Komakorrektor ja/nein, Kameradrehung.
 - **Schrauben:** Radius, Gewindesteigung, Lage von Schraube A (Hauptspiegel) bzw. 1 (Fangspiegel) in Grad ab Okularauszug, Drehsinn. Die Lage ist **nicht genormt**: Hauptspiegel von hinten gesehen, + = im Uhrzeigersinn; Fangspiegel von vorn gesehen, + = gegen den Uhrzeigersinn; 0° = Richtung Okularauszug. So einstellen, dass die Beschriftung im Panel zum eigenen Teleskop passt. Die Spiegelbilder im Panel zeigen den Auszug als ▼-Marke „Auszug“ auf dem gestrichelten Ring.
 - **Fokussierer:** Richtung („steigende Schritte = rausfahren“).
+- **Binning für die Messung:** 1×1 bis 4×4 (Standard 2×2, die Einstellung, mit der die Messung in der Simulation geprüft wurde). 1×1 braucht viermal so viel Speicher und Rechenzeit; 3×3 und 4×4 brauchen mehr Defokus, den der Mess-Assistent vorschlägt. Bietet die Kamera das gewählte Binning nicht an, nimmt das Plugin das nächstkleinere und sagt das. Die Optik-Zeile im Panel zeigt das verwendete Binning.
 - **HTTP-Schnittstelle** an/aus und Port (Standard 1890); Änderungen wirken sofort.
 - **Sprache:** Panel, Optionsseite, Statuszeilen und Tipps folgen der Sprache von N.I.N.A. (Optionen → Allgemein → Sprache): Deutsch, wenn sie deutsch ist, sonst Englisch; Zahlen mit Komma bzw. Punkt.
 

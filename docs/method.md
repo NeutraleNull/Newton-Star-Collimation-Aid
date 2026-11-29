@@ -55,6 +55,7 @@ Exact ray tracer, 200/1000 mm, secondary 58 mm, focus 230 mm off the tube axis. 
 ## 3. Field models and measurement modes (`core/fieldfit.js`, `core/session.js`)
 
 **Hole offset:** `h = σ·(R/a)·(G·q + g₀) + β·k·q + c₀`, σ = ±1 for extra/intra.
+- In the code (`core/fieldfit.js`, `FieldFit.cs`) the symbols have names: σ `side`, R/a the donut scale, G `parallax`, g₀ `shadowOffset`, K `comaGradient`, c₀ `comaOffset`, d₀ (one side) `combinedOffset`.
 - The σ-odd part is the shadow parallax: **H = −G⁻¹g₀**.
 - The σ-even constant part is the coma: **C = c₀/k** with `k = 1.02 · 3(1−ε²)/(16N²)`. The factor 3 instead of 2 arises because a circle fit to the coma-distorted rim sees 3·C_s. The 1.02 is the simulator calibration; the value is stable over 0.5–4″ seeing and 1–2.5 mm defocus.
 - The radial gradient β is the residual coma of a CC at the wrong spacing.

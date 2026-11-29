@@ -296,7 +296,7 @@
                     <RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition />
                     <RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition />
                     <RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition />
-                    <RowDefinition />
+                    <RowDefinition /><RowDefinition />
                 </Grid.RowDefinitions>
                 <TextBlock Grid.Row="0" Text="{Binding S[oSecMinor]}" />
                 <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding SecondaryMinorAxis}" />
@@ -333,13 +333,19 @@
                 <TextBlock Grid.Row="17" Text="{Binding S[oStepsOut]}" />
                 <CheckBox Grid.Row="17" Grid.Column="1" IsChecked="{Binding StepsIncreaseOutwards}" />
                 <TextBlock Grid.Row="18" Text="{Binding S[oBinning]}" />
-                <TextBox Grid.Row="18" Grid.Column="1" Text="{Binding Binning}" />
-                <TextBlock Grid.Row="19" Text="{Binding S[oSeeing]}" />
-                <TextBox Grid.Row="19" Grid.Column="1" Text="{Binding SeeingArcsec}" />
-                <TextBlock Grid.Row="20" Text="{Binding S[oApi]}" />
-                <CheckBox Grid.Row="20" Grid.Column="1" IsChecked="{Binding ApiEnabled}" />
-                <TextBlock Grid.Row="21" Text="{Binding S[oPort]}" />
-                <TextBox Grid.Row="21" Grid.Column="1" Text="{Binding ApiPort}" />
+                <ComboBox Grid.Row="18" Grid.Column="1" SelectedIndex="{Binding BinningIndex}">
+                    <ComboBoxItem Content="1×1" />
+                    <ComboBoxItem Content="2×2" />
+                    <ComboBoxItem Content="3×3" />
+                    <ComboBoxItem Content="4×4" />
+                </ComboBox>
+                <TextBlock Grid.Row="19" Grid.ColumnSpan="2" Text="{Binding S[oBinningNote]}" TextWrapping="Wrap" Opacity="0.75" FontSize="11" Margin="0,0,0,4" MaxWidth="450" HorizontalAlignment="Left" />
+                <TextBlock Grid.Row="20" Text="{Binding S[oSeeing]}" />
+                <TextBox Grid.Row="20" Grid.Column="1" Text="{Binding SeeingArcsec}" />
+                <TextBlock Grid.Row="21" Text="{Binding S[oApi]}" />
+                <CheckBox Grid.Row="21" Grid.Column="1" IsChecked="{Binding ApiEnabled}" />
+                <TextBlock Grid.Row="22" Text="{Binding S[oPort]}" />
+                <TextBox Grid.Row="22" Grid.Column="1" Text="{Binding ApiPort}" />
             </Grid>
         </StackPanel>
     </DataTemplate>

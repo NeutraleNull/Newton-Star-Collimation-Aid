@@ -1,5 +1,22 @@
-// Port of core/analysis.js (donut mode): background, detection, rim and hole fits.
+// Port of core/analysis.js (donut mode): finds the defocused stars ("donuts") in a frame and measures each one.
+//
+// Steps for one frame:
+//   1. Background: the sky level is estimated in 64×64-pixel cells (a robust estimate that stars cannot pull up),
+//      smoothed and subtracted. Its noise σ sets the detection threshold.
+//   2. Detection: on a lightly blurred copy, connected regions brighter than 3σ become candidates ("blobs").
+//      Too small, touching the edge, not round enough or saturated ones are dropped.
+//   3. Per donut: from its centre, 120 brightness profiles are read outwards. Where a profile falls to half the
+//      ring brightness is a point of the outer rim (the image of the primary's edge); where it rises to half
+//      on the inside is a point of the hole (the secondary's shadow). A circle (the rim: with a slight
+//      ellipticity) is fitted to each set of points; points cut away by vignetting are removed first.
+//   4. Result per donut: rim and hole centre and radius with their errors, and the width of the rim edge
+//      (a shaking telescope smears it; the shake protection uses that).
+//
+// Memory: with a FrameBuffers object (one per measurement session) the frame-sized arrays and the per-thread
+// working memory (DonutScratch, with the EdgeFitter for the circle fits) are reused from frame to frame.
+//
 // Pixel convention: pixel (i, j) covers [i, i+1) x [j, j+1); its centre is (i + 0.5, j + 0.5).
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 
 namespace CollimationNewt.Core.Analysis;
@@ -13,6 +30,7 @@ public sealed class Blob {
 
 public sealed class CircleFit {
     public double Cx, Cy, R, Rms, Ex, Ey, ER;
+    /// <summary>Ellipticity of the rim: the cos 2φ and sin 2φ terms of r(φ) (px).</summary>
     public double[] E2 = new double[2];
     public int Used, N;
     public double ClipFrac;
@@ -49,6 +67,53 @@ public sealed class FrameAnalysis {
     public FrameStats Stats = new();
 }
 
+/// <summary>Reusable working memory for <see cref="DonutAnalyzer.AnalyseFrame"/>. Frames arrive one after another, so
+/// one set serves a whole measurement. Without it every frame allocates three frame-sized float arrays (about
+/// 100 MB each at 26 megapixels) that the garbage collector has to reclaim from the large-object heap with full
+/// collections. Not thread-safe: one frame at a time. <see cref="Release"/> hands the memory back.</summary>
+public sealed class FrameBuffers {
+    float[] _image, _blurTemp, _blurred;
+    double[] _residuals;
+    internal int[] Stack;
+    readonly ConcurrentBag<DonutScratch> _scratch = new();
+
+    /// <summary>Bytes held by the frame-sized arrays.</summary>
+    public long Bytes => 4L * ((_image?.Length ?? 0) + (_blurTemp?.Length ?? 0) + (_blurred?.Length ?? 0) + (Stack?.Length ?? 0)) + 8L * (_residuals?.Length ?? 0);
+
+    public void Release() { _image = _blurTemp = _blurred = null; _residuals = null; Stack = null; _scratch.Clear(); }
+
+    // every element is written before it is read, so the arrays need not be cleared
+    internal float[] Image(int n) => Fit(ref _image, n);
+    internal float[] BlurTemp(int n) => Fit(ref _blurTemp, n);
+    internal float[] Blurred(int n) => Fit(ref _blurred, n);
+    internal double[] Residuals(int n) => Fit(ref _residuals, n);
+    static T[] Fit<T>(ref T[] a, int n) {
+        var cur = a; // read once
+        return cur != null && cur.Length >= n ? cur : a = GC.AllocateUninitializedArray<T>(n);
+    }
+
+    internal DonutScratch RentScratch() => _scratch.TryTake(out var s) ? s : new DonutScratch();
+    /// <summary>Back into the pool; working memory that one unusually large blob blew up is not kept for the whole run.</summary>
+    internal void ReturnScratch(DonutScratch s) { s.TrimLarge(); _scratch.Add(s); }
+}
+
+/// <summary>Working memory for measuring donuts, one per worker thread, reused from donut to donut.</summary>
+sealed class DonutScratch {
+    public float[] Stamp = Array.Empty<float>(), BlurTemp = Array.Empty<float>(), Blurred = Array.Empty<float>();
+    public double[] Profile = Array.Empty<double>(), Sorted = Array.Empty<double>();
+    public readonly EdgeFitter Fitter = new();
+    public readonly List<double> OuterX = new(), OuterY = new(), InnerX = new(), InnerY = new(), EdgeAngle = new(), EdgeWidth = new(), Peaks = new();
+    public static T[] AtLeast<T>(ref T[] a, int n) => a.Length >= n ? a : a = new T[n];
+
+    /// <summary>Stamps above this many pixels (about 4 MB per array) are not kept between frames.</summary>
+    const int KeepPixels = 1 << 20;
+    public void TrimLarge() {
+        if (Stamp.Length > KeepPixels) Stamp = Array.Empty<float>();
+        if (BlurTemp.Length > KeepPixels) BlurTemp = Array.Empty<float>();
+        if (Blurred.Length > KeepPixels) Blurred = Array.Empty<float>();
+    }
+}
+
 public static class DonutAnalyzer {
     /// <summary>Frames from this size on use the thread pool for the pixel passes and the donut fits (results are
     /// identical: every row / column block / donut is computed independently and written to its own slot).</summary>
@@ -58,22 +123,40 @@ public static class DonutAnalyzer {
     public static int MaxThreads { get; set; } = Math.Clamp(Environment.ProcessorCount - 1, 1, 8);
     static ParallelOptions Par => new() { MaxDegreeOfParallelism = Math.Max(1, MaxThreads) };
 
+    // ---- detection and selection ----
+    /// <summary>A blob is a connected region brighter than this many noise σ (on the blurred copy).</summary>
+    const double DetectSigma = 3;
+    /// <summary>Radius of the box blur before detection (px) and the smallest blob that counts (px²).</summary>
+    const int DetectBlur = 2, MinBlobArea = 60;
+    /// <summary>Round enough to be a donut: bounding box at most this elongated, and filled at least this much.</summary>
+    const double MaxAspect = 1.35, MinFill = 0.55;
+    // ---- one donut ----
+    /// <summary>Brightness profiles per donut, read outwards from its centre.</summary>
+    const int Directions = 120;
+    /// <summary>Rim and hole edges are where a profile crosses this fraction of its ring brightness.</summary>
+    const double EdgeLevel = 0.5;
+    /// <summary>Step along a profile (px).</summary>
+    const double ProfileStep = 0.2;
+    /// <summary>Medians of up to this many values are taken in stack memory.</summary>
+    const int StackValues = 512;
+
     // ---------- background ----------
     public static (Func<double, double, double> Bg, double Sigma) EstimateBackground(float[] data, int W, int H, int cell = 64) {
-        var (bg, sigma) = Background(data, W, H, cell);
+        var (bg, sigma) = Background(data, W, H, cell, null);
         return (bg.At, sigma);
     }
 
-    static (BgGrid Grid, double Sigma) Background(float[] data, int W, int H, int cell) {
+    static (BgGrid Grid, double Sigma) Background(float[] data, int W, int H, int cell, FrameBuffers buffers) {
         int nx = (W + cell - 1) / cell, ny = (H + cell - 1) / cell;
         var grid = new double[nx * ny];
+        int sampleCount = ((cell + 1) / 2) * ((cell + 1) / 2);
         void CellRow(int gy) {
-            // sorting the float samples gives the same order as sorting them as doubles (exact conversion)
-            var buf = new float[((cell + 1) / 2) * ((cell + 1) / 2)];
+            // every second pixel of every second row; sorting the floats gives the same order as sorting them as doubles
+            Span<float> buf = sampleCount <= 4096 ? stackalloc float[sampleCount] : new float[sampleCount];
             for (int gx = 0; gx < nx; gx++) {
                 int x0 = gx * cell, y0 = gy * cell, x1 = Math.Min(W, x0 + cell), y1 = Math.Min(H, y0 + cell), cnt = 0;
                 for (int y = y0; y < y1; y += 2) for (int x = x0; x < x1; x += 2) buf[cnt++] = data[y * W + x];
-                var v = buf.AsSpan(0, cnt);
+                var v = buf[..cnt];
                 v.Sort();
                 double med = v[cnt >> 1];
                 double mad = (double)v[(int)(cnt * 0.75)] - v[(int)(cnt * 0.25)];
@@ -86,8 +169,9 @@ public static class DonutAnalyzer {
         }
         if ((long)W * H < ParallelMinPixels) for (int gy = 0; gy < ny; gy++) CellRow(gy);
         else Parallel.For(0, ny, Par, CellRow);
+        // 3×3 median of the cells: one cell with a big star or a satellite trail does not show
         var g2 = new double[nx * ny];
-        Span<double> tmp = stackalloc double[9];
+        Span<double> tmp = new double[9]; // a Span: tmp[..m] below must be a slice, not a copy
         for (int gy = 0; gy < ny; gy++) for (int gx = 0; gx < nx; gx++) {
             int m = 0;
             for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
@@ -98,36 +182,13 @@ public static class DonutAnalyzer {
             g2[gy * nx + gx] = tmp[m >> 1];
         }
         var bg = new BgGrid(g2, nx, ny, cell);
-        int step = Math.Max(1, W * H / 200000);
-        var res = new double[(W * H + step - 1) / step];
+        // noise: robust spread (MAD) of about 200 000 sky-subtracted pixels spread over the frame
+        int step = Math.Max(1, W * H / 200000), nRes = (W * H + step - 1) / step;
+        var res = (buffers?.Residuals(nRes) ?? new double[nRes]).AsSpan(0, nRes);
         for (int i = 0, k = 0; i < W * H; i += step, k++) { int y = i / W, x = i - y * W; res[k] = data[i] - bg.At(x + 0.5, y + 0.5); }
-        // median and MAD: the order statistic, as res[n / 2] of the sorted array
-        int t = res.Length >> 1;
-        var md = Select(res, t);
+        var md = Statistics.UpperMedian(res);
         for (int k = 0; k < res.Length; k++) res[k] = Math.Abs(res[k] - md);
-        return (bg, 1.4826 * Select(res, t));
-    }
-
-    /// <summary>k-th smallest element (0-based), the value sorted[k] of the sorted array; reorders <paramref name="a"/>.
-    /// Quickselect (O(n)) for NaN-free data, a full sort otherwise (NaN orders first, as in Array.Sort).</summary>
-    static double Select(double[] a, int k) {
-        foreach (var v in a) if (double.IsNaN(v)) { Array.Sort(a); return a[k]; }
-        int lo = 0, hi = a.Length - 1, budget = 64;
-        while (hi > lo) {
-            if (--budget < 0) { Array.Sort(a, lo, hi - lo + 1); return a[k]; } // degenerate pivots: bounded worst case
-            int mid = lo + ((hi - lo) >> 1);
-            double x = a[lo], y = a[mid], z = a[hi];
-            double pivot = x < y ? (y < z ? y : x < z ? z : x) : (x < z ? x : y < z ? z : y);
-            int i = lo, j = hi;
-            while (i <= j) {
-                while (a[i] < pivot) i++;
-                while (a[j] > pivot) j--;
-                if (i <= j) { (a[i], a[j]) = (a[j], a[i]); i++; j--; }
-            }
-            // a[lo..j] <= pivot <= a[i..hi], everything in between equals the pivot
-            if (k <= j) hi = j; else if (k >= i) lo = i; else return a[k];
-        }
-        return a[k];
+        return (bg, Statistics.MadToSigma * Statistics.UpperMedian(res));
     }
 
     /// <summary>Bilinear interpolation of the cell-median grid (cell centres at (i + 0.5) * cell).</summary>
@@ -170,17 +231,22 @@ public static class DonutAnalyzer {
         }
     }
 
-    public static (float[] Img, double Sigma) SubtractBackground(float[] data, int W, int H, int cell = 64) {
-        var (bg, sigma) = Background(data, W, H, cell);
-        var outp = new float[W * H];
+    public static (float[] Img, double Sigma) SubtractBackground(float[] data, int W, int H, int cell = 64) => SubtractBackground(data, W, H, cell, null);
+
+    /// <summary>With <paramref name="buffers"/> the result goes into its reused image array (longer than W·H is possible).</summary>
+    static (float[] Img, double Sigma) SubtractBackground(float[] data, int W, int H, int cell, FrameBuffers buffers) {
+        var (bg, sigma) = Background(data, W, H, cell, buffers);
+        var outp = buffers?.Image(W * H) ?? new float[W * H];
         // exact per-pixel evaluation (interpolating per block would be faster but changes the numerics vs. the JS reference)
         bg.Subtract(data, outp, W, H);
         return (outp, sigma);
     }
 
     // ---------- detection ----------
-    public static float[] BoxBlur(float[] img, int W, int H, int r) {
-        var tmp = new float[W * H]; var outp = new float[W * H];
+    public static float[] BoxBlur(float[] img, int W, int H, int r) => BoxBlur(img, W, H, r, new float[W * H], new float[W * H]);
+
+    /// <summary>Mean over a (2r+1)×(2r+1) box, into <paramref name="outp"/> (<paramref name="tmp"/>: scratch); both at least W·H long.</summary>
+    static float[] BoxBlur(float[] img, int W, int H, int r, float[] tmp, float[] outp) {
         int n = 2 * r + 1;
         // horizontal running sum per row
         void RowPass(int y) {
@@ -215,15 +281,17 @@ public static class DonutAnalyzer {
     }
 
     /// <summary>Connected regions above k sigma (on a box-blurred copy). <paramref name="raw"/>: optional ADU frame for Blob.RawPeak.</summary>
-    public static List<Blob> Detect(float[] img, int W, int H, double sigma, double k = 3, int blur = 2, int minArea = 60, int edge = 4,
-                                    int maxArea = 1_000_000, float[] raw = null) {
+    public static List<Blob> Detect(float[] img, int W, int H, double sigma, double k = DetectSigma, int blur = DetectBlur, int minArea = MinBlobArea, int edge = 4,
+                                    int maxArea = 1_000_000, float[] raw = null) => Detect(img, W, H, sigma, k, blur, minArea, edge, maxArea, raw, null);
+
+    static List<Blob> Detect(float[] img, int W, int H, double sigma, double k, int blur, int minArea, int edge, int maxArea, float[] raw, FrameBuffers buffers) {
         raw ??= img;
         var thr = k * sigma / (2 * blur + 1);
         var blobs = new List<Blob>();
         if (double.IsNaN(thr)) return blobs; // NaN sigma: every pixel would become a blob of its own
-        var sm = BoxBlur(img, W, H, blur);
-        // a labelled pixel is set to -inf in sm: below any threshold, so it is neither a seed nor pushed again
-        var stack = new int[Math.Min(W * H, 1 << 16)];
+        var sm = buffers == null ? BoxBlur(img, W, H, blur) : BoxBlur(img, W, H, blur, buffers.BlurTemp(W * H), buffers.Blurred(W * H));
+        // flood fill; a labelled pixel is set to -inf in sm: below any threshold, so it is neither a seed nor pushed again
+        var stack = buffers?.Stack ?? new int[Math.Min(W * H, 1 << 16)];
         for (int p = 0; p < W * H; p++) {
             if (sm[p] <= thr) continue;
             int sp = 0;
@@ -251,6 +319,7 @@ public static class DonutAnalyzer {
             b.Cx = sx / b.Flux; b.Cy = sy / b.Flux;
             if (b.Area >= minArea && b.Area <= maxArea && b.X0 >= edge && b.Y0 >= edge && b.X1 < W - edge && b.Y1 < H - edge) blobs.Add(b);
         }
+        if (buffers != null) buffers.Stack = stack;
         return blobs;
     }
 
@@ -262,206 +331,53 @@ public static class DonutAnalyzer {
         return (1 - fx) * (1 - fy) * img[p] + fx * (1 - fy) * img[p + 1] + (1 - fx) * fy * img[p + W] + fx * fy * img[p + W + 1];
     }
 
-    // ---------- circle fits ----------
+    // ---------- circle fits (see EdgeFitter) ----------
     static ReadOnlySpan<double> Values(IList<double> v) => v switch {
         double[] a => a,
         List<double> l => CollectionsMarshal.AsSpan(l),
         _ => v.ToArray(),
     };
 
-    public static CircleFit FitCircle(IList<double> xs, IList<double> ys, int iters = 8) => FitCircle(Values(xs), Values(ys), iters);
+    /// <summary>Circle through edge points, robust against outliers (see <see cref="EdgeFitter.Circle"/>).</summary>
+    public static CircleFit FitCircle(IList<double> xs, IList<double> ys, int iters = 8) => new EdgeFitter().Circle(Values(xs), Values(ys), iters);
 
-    static CircleFit FitCircle(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys, int iters = 8) {
-        int n = xs.Length;
-        if (n < 5) return null;
-        double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, sz = 0, sxz = 0, syz = 0;
-        for (int i = 0; i < n; i++) {
-            double x = xs[i], y = ys[i], z = x * x + y * y;
-            sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; sz += z; sxz += x * z; syz += y * z;
-        }
-        var s = LinAlg.Solve(new[] { new[] { sxx, sxy, sx }, new[] { sxy, syy, sy }, new[] { sx, sy, (double)n } }, new[] { sxz, syz, sz });
-        double cx = s[0] / 2, cy = s[1] / 2, R = Math.Sqrt(s[2] + cx * cx + cy * cy);
-        var w = new double[n]; Array.Fill(w, 1.0);
-        var res = new double[n]; var ar = new double[n];
-        var N = new double[3][] { new double[3], new double[3], new double[3] };
-        int used = n;
-        // Gauss-Newton normal matrix of the weighted residuals d - R, J = (-dx/d, -dy/d, -1); accumulates into N (cleared) and g
-        void Normal(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys, Span<double> g, out double sw, out double ss) {
-            for (int a = 0; a < 3; a++) Array.Clear(N[a]);
-            sw = 0; ss = 0;
-            for (int i = 0; i < n; i++) {
-                double wi = w[i];
-                if (wi == 0) continue;
-                double dx = xs[i] - cx, dy = ys[i] - cy, d = Math.Sqrt(dx * dx + dy * dy);
-                if (d == 0) d = 1e-9;
-                double j0 = -dx / d, j1 = -dy / d, j2 = -1, r = d - R;
-                g[0] += wi * j0 * r; g[1] += wi * j1 * r; g[2] += wi * j2 * r;
-                N[0][0] += wi * j0 * j0; N[0][1] += wi * j0 * j1; N[0][2] += wi * j0 * j2;
-                N[1][0] += wi * j1 * j0; N[1][1] += wi * j1 * j1; N[1][2] += wi * j1 * j2;
-                N[2][0] += wi * j2 * j0; N[2][1] += wi * j2 * j1; N[2][2] += wi * j2 * j2;
-                sw += wi; ss += wi * r * r;
-            }
-        }
-        Span<double> gv = stackalloc double[3];
-        for (int it = 0; it < iters; it++) {
-            for (int i = 0; i < n; i++) { res[i] = Math.Sqrt((xs[i] - cx) * (xs[i] - cx) + (ys[i] - cy) * (ys[i] - cy)) - R; ar[i] = Math.Abs(res[i]); }
-            Array.Sort(ar);
-            var mad = Math.Max(1e-3, 1.4826 * ar[n >> 1]);
-            var c = 4.685 * mad;
-            used = 0;
-            for (int i = 0; i < n; i++) { var u = res[i] / c; w[i] = Math.Abs(u) < 1 ? Math.Pow(1 - u * u, 2) : 0; if (w[i] > 0) used++; }
-            gv.Clear();
-            Normal(xs, ys, gv, out _, out _);
-            var st = LinAlg.Solve(N, new[] { -gv[0], -gv[1], -gv[2] });
-            cx += st[0]; cy += st[1]; R += st[2];
-            if (Math.Abs(st[0]) + Math.Abs(st[1]) + Math.Abs(st[2]) < 1e-5) break;
-        }
-        gv.Clear();
-        Normal(xs, ys, gv, out double sw, out double ss);
-        var s2 = ss / Math.Max(1, sw - 3);
-        var cov = LinAlg.Inverse(N);
-        return new CircleFit { Cx = cx, Cy = cy, R = R, Rms = Math.Sqrt(s2), Ex = Math.Sqrt(s2 * cov[0][0]), Ey = Math.Sqrt(s2 * cov[1][1]), ER = Math.Sqrt(s2 * cov[2][2]), Used = used, N = n };
-    }
-
-    /// <summary>Rim model r(phi) = R + a2 cos 2phi + b2 sin 2phi around (cx, cy); centre absorbs the first harmonic.</summary>
+    /// <summary>Rim model r(φ) = R + a2 cos 2φ + b2 sin 2φ around (cx, cy); the centre absorbs the first harmonic.</summary>
     public static CircleFit FitRimFourier(IList<double> xs, IList<double> ys, bool[] keep, CircleFit c0, bool m2) =>
-        FitRimFourier(Values(xs), Values(ys), keep, c0, m2, new double[xs.Count * 6]);
+        new EdgeFitter().RimFourier(Values(xs), Values(ys), keep, c0, m2);
 
-    /// <param name="rows">scratch, at least 6 * xs.Length</param>
-    static CircleFit FitRimFourier(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys, bool[] keep, CircleFit c0, bool m2, double[] rows) {
-        int m = m2 ? 5 : 3;
-        double cx = c0.Cx, cy = c0.Cy;
-        double[] p = null; double rms = 0; int used = 0; double[][] cov = null;
-        // design rows (1, cos, sin[, cos 2, sin 2]) with the radius as right-hand side, row k at rows[k * (m + 1)]
-        int Rows(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys, double[] rows) {
-            int k = 0;
-            for (int i = 0; i < xs.Length; i++) {
-                if (!keep[i]) continue;
-                double dx = xs[i] - cx, dy = ys[i] - cy, r = Math.Sqrt(dx * dx + dy * dy), ph = Math.Atan2(dy, dx);
-                var row = rows.AsSpan(k++ * (m + 1), m + 1);
-                row[0] = 1; row[1] = Math.Cos(ph); row[2] = Math.Sin(ph);
-                if (m2) { row[3] = Math.Cos(2 * ph); row[4] = Math.Sin(2 * ph); }
-                row[m] = r;
-            }
-            return k;
-        }
-        double[][] Normal(int count, double[] b) {
-            var a = new double[m][];
-            for (int i = 0; i < m; i++) a[i] = new double[m];
-            for (int k = 0; k < count; k++) {
-                var row = rows.AsSpan(k * (m + 1), m + 1);
-                for (int i = 0; i < m; i++) for (int j = 0; j < m; j++) a[i][j] += row[i] * row[j];
-                if (b != null) for (int i = 0; i < m; i++) b[i] += row[i] * row[m];
-            }
-            return a;
-        }
-        for (int it = 0; it < 12; it++) {
-            used = Rows(xs, ys, rows);
-            if (used < (m2 ? 10 : 6)) return null;
-            var b = new double[m];
-            var a = Normal(used, b);
-            p = LinAlg.Solve(a, b);
-            cx += p[1]; cy += p[2];
-            // residual scatter of this fit (also the error scale if the centre does not converge)
-            double ss = 0;
-            for (int k = 0; k < used; k++) {
-                var row = rows.AsSpan(k * (m + 1), m + 1);
-                double v = 0; for (int j = 0; j < m; j++) v += row[j] * p[j];
-                ss += (row[m] - v) * (row[m] - v);
-            }
-            rms = Math.Sqrt(ss / Math.Max(1, used - m));
-            if (Math.Abs(p[1]) + Math.Abs(p[2]) < 1e-5) {
-                cov = LinAlg.Inverse(a);
-                break;
-            }
-        }
-        // not converged in 12 steps: covariance at the final centre, scatter of the last fit
-        cov ??= LinAlg.Inverse(Normal(Rows(xs, ys, rows), null));
-        return new CircleFit {
-            Cx = cx, Cy = cy, R = p[0], E2 = m2 ? new[] { p[3], p[4] } : new double[2], Rms = rms,
-            Ex = rms * Math.Sqrt(cov[1][1]), Ey = rms * Math.Sqrt(cov[2][2]), ER = rms * Math.Sqrt(cov[0][0]), Used = used, N = xs.Length,
-        };
-    }
-
-    /// <summary>Vignetting cuts light away: clipped rim points lie inside. Remove the most-inside points
-    /// (with a small angular guard band) until the rest scatters like noise around the rim model.</summary>
+    /// <summary>Rim of a donut that vignetting may have cut (see <see cref="EdgeFitter.Rim"/>).</summary>
     public static CircleFit FitRim(IList<double> xs, IList<double> ys, double guardDeg = 6, double maxRemove = 0.6) =>
-        FitRim(Values(xs), Values(ys), guardDeg, maxRemove);
-
-    static CircleFit FitRim(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys, double guardDeg = 6, double maxRemove = 0.6) {
-        int n = xs.Length;
-        var keep = new bool[n]; Array.Fill(keep, true);
-        var c0 = FitCircle(xs, ys);
-        if (c0 == null) return null;
-        var rows = new double[6 * n];
-        var c = FitRimFourier(xs, ys, keep, c0, false, rows);
-        if (c == null) return null;
-        double g = guardDeg * Math.PI / 180;
-        bool useM2 = false;
-        int kept = n;
-        // per kept point and pass: polar angle around the current centre and residual against the rim model
-        var ang = new double[n]; var res = new double[n]; var idx = new int[n]; var dif = new double[n];
-        // stable order by angle, like OrderBy (ties by index)
-        Comparison<int> byAngle = (p, q) => { int o = ang[p].CompareTo(ang[q]); return o != 0 ? o : p.CompareTo(q); };
-        for (int it = 0; it < 60; it++) {
-            int m = 0;
-            for (int i = 0; i < n; i++) {
-                if (!keep[i]) continue;
-                idx[m++] = i;
-                double dx = xs[i] - c.Cx, dy = ys[i] - c.Cy, ph = Math.Atan2(dy, dx);
-                ang[i] = ph;
-                res[i] = Math.Sqrt(dx * dx + dy * dy) - (c.R + c.E2[0] * Math.Cos(2 * ph) + c.E2[1] * Math.Sin(2 * ph));
-            }
-            var kept0 = idx.AsSpan(0, m);
-            int worst = -1; double wr = double.PositiveInfinity;
-            foreach (var i in kept0) if (res[i] < wr) { wr = res[i]; worst = i; }
-            kept0.Sort(byAngle);
-            for (int k = 1; k < m; k++) dif[k - 1] = Math.Abs(res[kept0[k]] - res[kept0[k - 1]]);
-            var dv = dif.AsSpan(0, Math.Max(0, m - 1));
-            dv.Sort();
-            var scale = Math.Max(0.02, dv.Length > 0 ? 1.4826 * dv[dv.Length >> 1] / Math.Sqrt(2) : 0.1);
-            if (wr > -Math.Max(3.5 * scale, 0.08)) {
-                if (!useM2) { useM2 = true; var c2m = FitRimFourier(xs, ys, keep, c, true, rows); if (c2m != null) c = c2m; continue; }
-                break;
-            }
-            var aw = ang[worst];
-            foreach (var i in kept0) {
-                var d = Math.Abs(Math.Atan2(Math.Sin(ang[i] - aw), Math.Cos(ang[i] - aw)));
-                if (d < g || i == worst) { keep[i] = false; kept--; }
-            }
-            if (kept < (1 - maxRemove) * n) { c.ClipFrac = 1; return c; }
-            var c2 = FitRimFourier(xs, ys, keep, c, useM2, rows);
-            if (c2 == null) break;
-            c = c2;
-        }
-        c.ClipFrac = 1 - kept / (double)n;
-        return c;
-    }
+        new EdgeFitter().Rim(Values(xs), Values(ys), guardDeg, maxRemove);
 
     // ---------- donut measurement ----------
-    public static Donut MeasureDonut(float[] img, int W, int H, Blob blob, int nAng = 120, double level = 0.5, int smooth = 1) {
+    public static Donut MeasureDonut(float[] img, int W, int H, Blob blob, int nAng = Directions, double level = EdgeLevel, int smooth = 1) =>
+        MeasureDonut(img, W, H, blob, new DonutScratch(), nAng, level, smooth);
+
+    static Donut MeasureDonut(float[] img, int W, int H, Blob blob, DonutScratch scratch, int nAng = Directions, double level = EdgeLevel, int smooth = 1) {
         double cx = blob.Cx, cy = blob.Cy;
         double R0 = ((blob.X1 - blob.X0) + (blob.Y1 - blob.Y0)) / 4.0 + 0.5;
         double R0init = R0;
         if (R0 < 5) return null;
+        // a lightly smoothed copy of the donut's surroundings
         int pad = (int)Math.Ceiling(R0 * 0.5) + 6;
         int sx0 = Math.Max(0, blob.X0 - pad), sy0 = Math.Max(0, blob.Y0 - pad);
         int sx1 = Math.Min(W - 1, blob.X1 + pad), sy1 = Math.Min(H - 1, blob.Y1 + pad);
         int sw = sx1 - sx0 + 1, sh = sy1 - sy0 + 1;
-        var st = new float[sw * sh];
+        var st = DonutScratch.AtLeast(ref scratch.Stamp, sw * sh);
         for (int y = 0; y < sh; y++) img.AsSpan((sy0 + y) * W + sx0, sw).CopyTo(st.AsSpan(y * sw, sw));
-        if (smooth > 0) st = BoxBlur(st, sw, sh, smooth);
+        if (smooth > 0) st = BoxBlur(st, sw, sh, smooth, DonutScratch.AtLeast(ref scratch.BlurTemp, sw * sh), DonutScratch.AtLeast(ref scratch.Blurred, sw * sh));
         double At(double x, double y) => Bilinear(st, sw, sh, x - sx0, y - sy0);
 
         CircleFit outer = null, inner = null; double ringLevel = 0;
-        var wa = new List<double>(); var wv = new List<double>();
+        List<double> ox = scratch.OuterX, oy = scratch.OuterY, ix = scratch.InnerX, iy = scratch.InnerY;
+        List<double> wa = scratch.EdgeAngle, wv = scratch.EdgeWidth, peaks = scratch.Peaks;
+        // up to three passes: re-centre on the fitted circles and read the profiles again
         for (int pass = 0; pass < 3; pass++) {
-            var ox = new List<double>(); var oy = new List<double>(); var ix = new List<double>(); var iy = new List<double>();
+            ox.Clear(); oy.Clear(); ix.Clear(); iy.Clear(); peaks.Clear();
             wa.Clear(); wv.Clear(); // outer edge width (20 %..80 % of the ring peak) per direction
-            double rmax = R0 * 1.35 + 4, dr = 0.2;
+            double rmax = R0 * 1.35 + 4, dr = ProfileStep;
             int nS = (int)Math.Ceiling(rmax / dr);
-            var prof = new double[nS];
-            var peaks = new List<double>();
+            var prof = DonutScratch.AtLeast(ref scratch.Profile, nS);
             for (int k = 0; k < nAng; k++) {
                 double a = 2 * Math.PI * (k + 0.5) / nAng, ca = Math.Cos(a), sa = Math.Sin(a);
                 double pmax = double.NegativeInfinity; int imax = 0;
@@ -484,6 +400,7 @@ public static class DonutAnalyzer {
                 // edge width: a shaking telescope smears the rim along the direction of motion
                 var w = CrossOut(0.2 * pmax) - CrossOut(0.8 * pmax);
                 if (double.IsFinite(w)) { wa.Add(a); wv.Add(w); }
+                // hole edge: from the centre outwards, where the profile rises through the level
                 if (prof[0] < lv) {
                     for (int i = 0; i < imax; i++) {
                         if (prof[i] < lv && prof[i + 1] >= lv) {
@@ -494,10 +411,10 @@ public static class DonutAnalyzer {
                     }
                 }
             }
-            outer = FitRim(ox, oy);
+            outer = scratch.Fitter.Rim(CollectionsMarshal.AsSpan(ox), CollectionsMarshal.AsSpan(oy));
             if (outer == null || !double.IsFinite(outer.R) || outer.R < 3 || outer.R > 2 * R0init ||
                 Math.Sqrt((outer.Cx - blob.Cx) * (outer.Cx - blob.Cx) + (outer.Cy - blob.Cy) * (outer.Cy - blob.Cy)) > R0init) return null;
-            inner = ix.Count > 12 ? FitCircle(ix, iy) : null;
+            inner = ix.Count > 12 ? scratch.Fitter.Circle(CollectionsMarshal.AsSpan(ix), CollectionsMarshal.AsSpan(iy)) : null;
             if (inner != null && (!double.IsFinite(inner.R) || inner.R <= 0 || inner.R > outer.R ||
                 Math.Sqrt((inner.Cx - outer.Cx) * (inner.Cx - outer.Cx) + (inner.Cy - outer.Cy) * (inner.Cy - outer.Cy)) > outer.R)) inner = null;
             double nx = inner != null ? (inner.Cx + outer.Cx) / 2 : outer.Cx, ny = inner != null ? (inner.Cy + outer.Cy) / 2 : outer.Cy;
@@ -507,6 +424,7 @@ public static class DonutAnalyzer {
             ringLevel = peaks.Count > 0 ? peaks[peaks.Count >> 1] : 0;
             if (moved < 0.02) break;
         }
+        // brightness asymmetry of the ring (first harmonic of the mean ring brightness around the donut)
         var asym = new double[2];
         if (inner != null) {
             double r1 = inner.R + 0.35 * (outer.R - inner.R), r2 = inner.R + 0.75 * (outer.R - inner.R);
@@ -520,15 +438,20 @@ public static class DonutAnalyzer {
             }
             if (a0 > 0) asym = new[] { 2 * a1 / a0, 2 * b1 / a0 };
         }
-        return new Donut { Outer = outer, Inner = inner, RingLevel = ringLevel, Asym = asym, Flux = blob.Flux, Blob = blob, Edge = EdgeWidthOf(wa, wv) };
+        return new Donut { Outer = outer, Inner = inner, RingLevel = ringLevel, Asym = asym, Flux = blob.Flux, Blob = blob, Edge = EdgeWidthOf(wa, wv, DonutScratch.AtLeast(ref scratch.Sorted, wv.Count)) };
     }
 
     /// <summary>Median outer-edge width and its cos/sin(2a) anisotropy (px) from the per-direction widths
     /// <paramref name="wv"/> at angles <paramref name="wa"/> (rad). Clipped or vignetted directions give
     /// outliers and are dropped. Null with fewer than 12 directions.</summary>
-    public static EdgeWidth EdgeWidthOf(IReadOnlyList<double> wa, IReadOnlyList<double> wv) {
+    public static EdgeWidth EdgeWidthOf(IReadOnlyList<double> wa, IReadOnlyList<double> wv) => EdgeWidthOf(wa, wv, new double[wv.Count]);
+
+    /// <param name="buf">scratch, at least wv.Count long</param>
+    static EdgeWidth EdgeWidthOf(IReadOnlyList<double> wa, IReadOnlyList<double> wv, double[] buf) {
         if (wv.Count < 12) return null;
-        var med = wv.OrderBy(v => v).ElementAt(wv.Count >> 1);
+        var sorted = buf.AsSpan(0, wv.Count);
+        for (int k = 0; k < wv.Count; k++) sorted[k] = wv[k];
+        var med = Statistics.UpperMedian(sorted);
         double c = 0, s = 0; int n = 0;
         for (int k = 0; k < wv.Count; k++) {
             if (wv[k] > 3 * med + 1) continue;
@@ -537,12 +460,21 @@ public static class DonutAnalyzer {
         return n < 12 ? null : new EdgeWidth { Width = med, W2 = new[] { 2 * c / n, 2 * s / n } };
     }
 
+    /// <summary>Median of the finite values of <paramref name="f"/> over <paramref name="items"/> (sorted[n/2]); NaN if none.</summary>
+    static double FiniteMedian<T>(List<T> items, Func<T, double> f) {
+        Span<double> v = items.Count <= StackValues ? stackalloc double[items.Count] : new double[items.Count];
+        int n = 0;
+        foreach (var it in items) { var x = f(it); if (double.IsFinite(x)) v[n++] = x; }
+        return Statistics.UpperMedian(v[..n]);
+    }
+
     /// <summary>Full donut measurement of one frame (data in ADU). A blob counts as saturated when its raw peak
-    /// exceeds <paramref name="satADU"/> (raw, not background-subtracted: a bright sky must not hide clipped stars).</summary>
-    public static FrameAnalysis AnalyseFrame(float[] data, int W, int H, double satADU = 60000, double maxClip = 0.6) {
+    /// exceeds <paramref name="satADU"/> (raw, not background-subtracted: a bright sky must not hide clipped stars).
+    /// <paramref name="buffers"/>: reused working memory (see <see cref="FrameBuffers"/>); null allocates per frame.</summary>
+    public static FrameAnalysis AnalyseFrame(float[] data, int W, int H, double satADU = 60000, double maxClip = 0.6, FrameBuffers buffers = null) {
         if (data == null || W <= 0 || H <= 0 || data.Length < (long)W * H) return new FrameAnalysis { W = W, H = H, Sigma = double.NaN };
-        var (img, sigma) = SubtractBackground(data, W, H);
-        var blobs = Detect(img, W, H, sigma, 3, 2, 60, raw: data);
+        var (img, sigma) = SubtractBackground(data, W, H, 64, buffers);
+        var blobs = Detect(img, W, H, sigma, DetectSigma, DetectBlur, MinBlobArea, 4, 1_000_000, data, buffers);
         var fa = new FrameAnalysis { Sigma = sigma, W = W, H = H };
         var st = fa.Stats;
         st.Blobs = blobs.Count;
@@ -550,32 +482,36 @@ public static class DonutAnalyzer {
         foreach (var b in blobs) {
             if (b.RawPeak > satADU) { st.Saturated++; continue; }
             int bw = b.X1 - b.X0 + 1, bh = b.Y1 - b.Y0 + 1;
-            if (bw / (double)bh > 1.35 || bh / (double)bw > 1.35) { st.Shape++; continue; }
-            var fill = b.Area / (Math.PI * bw * bh / 4);
-            if (fill < 0.55) { st.Shape++; continue; }
+            if (bw / (double)bh > MaxAspect || bh / (double)bw > MaxAspect) { st.Shape++; continue; }
+            var fill = b.Area / (Math.PI * bw * bh / 4); // fraction of the inscribed ellipse that is lit
+            if (fill < MinFill) { st.Shape++; continue; }
             cand.Add(b);
         }
         // donuts are independent: measured in parallel, collected in blob order (same result as one by one)
         var meas = new Donut[cand.Count];
-        if (cand.Count < 8) for (int i = 0; i < cand.Count; i++) meas[i] = MeasureDonut(img, W, H, cand[i]);
-        else Parallel.For(0, cand.Count, Par, i => meas[i] = MeasureDonut(img, W, H, cand[i]));
+        DonutScratch Rent() => buffers?.RentScratch() ?? new DonutScratch();
+        void Return(DonutScratch s) => buffers?.ReturnScratch(s);
+        if (cand.Count < 8) {
+            var scratch = Rent();
+            for (int i = 0; i < cand.Count; i++) meas[i] = MeasureDonut(img, W, H, cand[i], scratch);
+            Return(scratch);
+        } else Parallel.For(0, cand.Count, Par, Rent, (i, _, scratch) => { meas[i] = MeasureDonut(img, W, H, cand[i], scratch); return scratch; }, Return);
         foreach (var d in meas) {
             if (d != null && d.Inner != null && d.Outer.ClipFrac < maxClip) fa.Items.Add(d);
             else st.FitFail++;
         }
-        double Med(IEnumerable<double> a) { var v = a.Where(double.IsFinite).OrderBy(x => x).ToList(); return v.Count > 0 ? v[v.Count >> 1] : double.NaN; }
-        st.MedR = Med(fa.Items.Select(d => d.Outer.R));
-        st.MedRing = Med(fa.Items.Select(d => d.RingLevel));
-        st.MedEdgeRms = Med(fa.Items.Select(d => d.Outer.Rms));
+        st.MedR = FiniteMedian(fa.Items, d => d.Outer.R);
+        st.MedRing = FiniteMedian(fa.Items, d => d.RingLevel);
+        st.MedEdgeRms = FiniteMedian(fa.Items, d => d.Outer.Rms);
         // rim sharpness for the shake protection: median edge width and the field-wide common
         // direction of edge broadening (a shake smears all donuts the same way)
         var ew = fa.Items.Select(d => d.Edge).Where(e => e != null).ToList();
         if (ew.Count > 0) {
-            st.MedEdgeWidth = Med(ew.Select(e => e.Width));
-            double m0 = Med(ew.Select(e => e.W2[0])), m1 = Med(ew.Select(e => e.W2[1]));
+            st.MedEdgeWidth = FiniteMedian(ew, e => e.Width);
+            double m0 = FiniteMedian(ew, e => e.W2[0]), m1 = FiniteMedian(ew, e => e.W2[1]);
             st.EdgeSmear = Math.Sqrt(m0 * m0 + m1 * m1);
         }
-        st.MedRingSNR = Med(fa.Items.Select(d => d.RingLevel / sigma));
+        st.MedRingSNR = FiniteMedian(fa.Items, d => d.RingLevel / sigma);
         var snrs = fa.Items.Select(d => d.RingLevel / sigma).OrderBy(v => v).ToList();
         st.P75RingSNR = snrs.Count > 0 ? snrs[(int)(snrs.Count * 0.75)] : double.NaN;
         st.NGood = snrs.Count(v => v >= 5);
