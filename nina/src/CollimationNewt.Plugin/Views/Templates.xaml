@@ -118,10 +118,18 @@
                 <WrapPanel Margin="0,0,0,4">
                     <Button Content="{Binding Texts[start]}" Command="{Binding StartCommand}" MinWidth="64" Height="28" Margin="0,0,4,4" />
                     <Button Content="{Binding Texts[stop]}" Command="{Binding StopCommand}" MinWidth="64" Height="28" Margin="0,0,4,4" />
-                    <Button Content="{Binding Texts[remeasure]}" Command="{Binding RemeasureCommand}" Height="28" Padding="8,0" Margin="0,0,4,4"
-                            ToolTip="{Binding Texts[remeasureTip]}" Visibility="{Binding AutoSelected, Converter={StaticResource CnBoolVis}}" />
-                    <Button Content="{Binding Texts[otherSide]}" Command="{Binding FlipCommand}" Height="28" Padding="8,0" Margin="0,0,4,4"
-                            ToolTip="{Binding Texts[otherSideTip]}" Visibility="{Binding FlipVisible, Converter={StaticResource CnBoolVis}}" />
+                    <!-- N.I.N.A.'s button style ignores Padding: the text carries the margin -->
+                    <Button Command="{Binding ResetCommand}" Height="28" Margin="0,0,4,4" ToolTip="{Binding Texts[turnedTip]}">
+                        <TextBlock Text="{Binding Texts[turned]}" Margin="8,0" />
+                    </Button>
+                    <Button Command="{Binding RemeasureCommand}" Height="28" Margin="0,0,4,4"
+                            ToolTip="{Binding Texts[remeasureTip]}" Visibility="{Binding AutoSelected, Converter={StaticResource CnBoolVis}}">
+                        <TextBlock Text="{Binding Texts[remeasure]}" Margin="8,0" />
+                    </Button>
+                    <Button Command="{Binding FlipCommand}" Height="28" Margin="0,0,4,4"
+                            ToolTip="{Binding Texts[otherSideTip]}" Visibility="{Binding FlipVisible, Converter={StaticResource CnBoolVis}}">
+                        <TextBlock Text="{Binding Texts[otherSide]}" Margin="8,0" />
+                    </Button>
                     <StackPanel Orientation="Horizontal" Margin="8,0,12,4">
                         <TextBlock Text="{Binding Texts[defocus]}" VerticalAlignment="Center" Margin="0,0,4,0" />
                         <TextBox Text="{Binding Settings.DefocusMM, UpdateSourceTrigger=LostFocus}" Width="40" VerticalAlignment="Center" />

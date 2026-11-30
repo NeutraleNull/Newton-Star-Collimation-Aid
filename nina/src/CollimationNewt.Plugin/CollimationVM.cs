@@ -489,7 +489,8 @@ public class CollimationVM : DockableVM {
                     focusMM = Settings.ManualDefocusMM;
                 }
                 CurrentFocusMM = focusMM;
-                if (_resetRequested) { _resetRequested = false; _session?.Reset(); }
+                // "I turned a screw": new window; the shake protection keeps the learnt drift as its start value
+                if (_resetRequested) { _resetRequested = false; _session?.Restart(); }
 
                 // ---- capture ----
                 short bin = CaptureBinning(cam);
@@ -497,6 +498,7 @@ public class CollimationVM : DockableVM {
                 var seq = new CaptureSequence(expS, CaptureSequence.ImageTypes.SNAPSHOT, null, new BinningMode(bin, bin), 1);
                 var fNow = focusMM;
                 SetStatus(l => Strings.F(l, "stExposing", expS.ToString("0.#", Strings.CultureOf(l)), Fmt(fNow, l)));
+                double captureS = _clock.Elapsed.TotalSeconds;
                 var exposure = await _imaging.CaptureImage(seq, ct, progress, "Kollimation");
                 var image = await exposure.ToImageData(progress, ct);
                 if (Settings.ShowFramesInNina) ShowInNina(image, ct);
@@ -536,7 +538,7 @@ public class CollimationVM : DockableVM {
                 int? calSide = _workflow.CalibrationSide;
                 SessionResult res;
                 try {
-                    res = await Task.Run(() => session.AddFrame(data, w, h, focusMM, expS, calSide), ct);
+                    res = await Task.Run(() => session.AddFrame(data, w, h, focusMM, expS, calSide, captureS), ct);
                     _frameErrors = 0;
                 } catch (Exception ex) when (ex is not OperationCanceledException) {
                     // one bad frame must not end the measurement; the same error on every frame does
@@ -617,6 +619,8 @@ public class CollimationVM : DockableVM {
 
     float[] _frameBuf;
     int _frameErrors;
+    /// <summary>Steady clock for the frame times (the shake protection's drift limit needs the real frame interval).</summary>
+    readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     const int MaxFrameErrors = 5;
 
     /// <summary>Camera pixels (ushort) as float, vectorized; reuses <paramref name="reuse"/> when it has the size.</summary>

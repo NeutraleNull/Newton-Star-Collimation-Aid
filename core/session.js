@@ -107,6 +107,13 @@ export class CollimationSession {
     if (withStability) this.stability.reset();
   }
 
+  /** The user turned a screw: new window, the shake protection forgets the field but keeps the learnt drift as its
+   *  start value (StabilityMonitor.restart). */
+  restart() {
+    this.frames = [];
+    this.stability.restart();
+  }
+
   /** Frames of the window on one focus side (sgn = +1 / -1) that carry samples. */
   count(sgn) { return this.frames.filter((f) => f.samples.length && Math.sign(f.focus) === sgn).length; }
 
@@ -114,14 +121,15 @@ export class CollimationSession {
   statsAt(focus, n = 4) { return this.frames.filter((f) => f.focus === focus).slice(-n).map((f) => f.stats); }
 
   /**
-   * Add one analysed frame. info: {id, focus (mm, + = extrafocal), exp (s), pixMM, calSide}
+   * Add one analysed frame. info: {id, focus (mm, + = extrafocal), exp (s), pixMM, calSide, time}
+   * time: start of the exposure (s, any steady clock), for the shake protection's drift limit; optional.
    * calSide: focus side that later one-side measurements will use (default: this frame's side).
    */
   addFrame(an, info) {
     const { sc } = this.model;
     const nearFocus = Math.abs(info.focus) < 0.3;
     const stab = this.stability.update({
-      focus: info.focus, points: framePoints(an), smear: an.stats.edgeSmear, arcsecPerPx: 206265 * info.pixMM / sc.f,
+      focus: info.focus, points: framePoints(an), smear: an.stats.edgeSmear, arcsecPerPx: 206265 * info.pixMM / sc.f, time: info.time,
     });
     if (stab.reset) this.reset();
     const samples = nearFocus || !stab.accept ? [] : donutSamples(an, { id: info.id, focus: info.focus }, { pixMM: info.pixMM });

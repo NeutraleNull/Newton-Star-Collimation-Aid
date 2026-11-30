@@ -47,6 +47,8 @@ Test guide for beta testers (what to check, what to send back): [TESTING.md](TES
 3. Turn the screws as shown. The **shake protection** watches out:
    - Frames in which the telescope shakes (star field shifted or edges smeared in a common direction) are discarded: “Telescope shaking – frame discarded (…)”, then “waiting to settle (n/2)”, then “Telescope steady”.
    - If, after settling, the star field is more than 6″ away from where it was before (a screw was turned), the measurement window restarts automatically: “Movement detected – measurement restarted”. You do not need to confirm anything, just turn and wait.
+   - A field that wanders slowly (unguided mount, polar alignment error, periodic error of a harmonic drive) is followed, up to about 0.75″ per second, at 3.5 as well as 8 s per frame; only sudden jumps count as a turn. A fast periodic error (period below about 4 min) is followed less well at long frame intervals. The speed of the drift may only change slowly, as with a mount.
+   - Limit: a screw turned very slowly (a few degrees over a minute) looks like drift. So turn the screws briskly; after a very slow turn, above all at the primary, press **“I turned a screw”**. The button starts a new measurement window; the learnt drift of the mount is kept and checked against the next frames, so a drifting mount costs no frames.
 4. The **measurement assistant** says whether to move further in or out, expose longer or shorter, or (manual) change the focus side; “Apply” sets the suggestion.
 
 **The panel** shows only what is needed while adjusting:
@@ -70,7 +72,7 @@ A small server of its own on port **1890** (no dependencies and no URL reservati
 | GET | `/api/collimation/events?lang=de\|en` | Server-Sent Events, a `result` per frame and on start/stop (same content as `status`) |
 | GET | `/api/collimation/preview.png` | Preview with donut fits |
 | GET / POST | `/api/collimation/settings` | `defocusMM`, `exposureSeconds`, `workflow` (0 automatic, 1 manual; the old name `focusPlan` is still accepted and reported), `binning`, `manualDefocusMM`, `focalLengthOverride`, `fRatioOverride`, `pixelSizeOverride` (0 = N.I.N.A.), `correctorFactor` |
-| POST | `/api/collimation/start`, `stop`, `reset`, `flip` | Control the measurement; `reset` discards the measurement window (otherwise the shake protection detects turns itself); `flip` only has an effect in the manual workflow |
+| POST | `/api/collimation/start`, `stop`, `reset`, `flip` | Control the measurement; `reset` = “I turned a screw”: discards the measurement window, keeps the learnt drift (otherwise the shake protection detects turns itself); `flip` only has an effect in the manual workflow |
 | POST | `/api/collimation/remeasure` | “Measure again”: restart phase 1 of the automatic workflow |
 | POST | `/api/collimation/tip/{index}` | Apply the assistant's suggestion |
 
@@ -132,7 +134,7 @@ The tests check (77 tests):
 
 - the optics model (C, H, T, parallax and Jacobian matrix identical to JS);
 - the measurement pipeline for all three measurement plans against the JS results (`measure()` from `core/session.js`): same donut count, C to 0.01 mm, T to 0.03 mrad, eC and eT to 5 %, C within tolerance of the truth;
-- the shake protection (steady sequence, smeared frame, field jump with restart, field shift with missing/extra stars, real images with a shifted field);
+- the shake protection (steady sequence, smeared frame, field jump with restart, field shift with missing/extra stars, real images with a shifted field, drift, slowly turned screw, calm periodic error, frame with too few stars);
 - the shadow calibration (synthetic and with both focus sides of the test images, then one-sided calibrated within tolerance);
 - the workflow (alternating in phase 1, adaptive end, phase 2 with re-measuring, Measure again, new distance);
 - the assistant (stable IDs, DE/EN with decimal comma or point, `meas.singleCal`, rounding like JS `toFixed`);

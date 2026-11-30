@@ -39,6 +39,7 @@ Stürzt N.I.N.A. ab oder friert ein, ist das der wichtigste Fund überhaupt. Bit
    - Ist die Montierung verbunden, aber die Nachführung aus, fragt das Plugin beim Start nach. Bitte einmal ausprobieren: Schaltet „Ja“ die Nachführung ein? Bricht „Nein“ ab?
 3. Den Schrauben-Anzeigen folgen.
    - Beim Drehen wackelt das Bild. Das Plugin verwirft diese Bilder, erkennt die Drehung selbst und misst neu. Du musst nichts bestätigen.
+   - Hast du sehr langsam gedreht, drück „Ich habe gedreht“. Interessant: Gehen danach Bilder verloren, obwohl die Montierung nur driftet?
    - Ziel: Bei Haupt- und Fangspiegel steht „✓ In Toleranz“, und das Band oben wird grün („Fertig“).
    - Das Band sagt immer, was gerade zu tun ist: amber = du bist dran, grau = nicht anfassen, grün = fertig.
    - Den Fangspiegel am besten nach „Neu vermessen“ justieren.

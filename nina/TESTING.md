@@ -39,6 +39,7 @@ If N.I.N.A. crashes or freezes, that is the most important finding of all. Pleas
    - If the mount is connected but tracking is off, the plugin asks at start. Please try it once: does “Yes” switch tracking on? Does “No” cancel?
 3. Follow the screw displays.
    - The image shakes while you turn. The plugin discards these frames, detects the turn itself and measures again. You do not need to confirm anything.
+   - If you turned very slowly, press “I turned a screw”. Of interest: are frames lost afterwards although the mount only drifts?
    - Goal: primary and secondary both show “✓ Within tolerance”, and the banner at the top turns green (“Done”).
    - The banner always says what to do right now: amber = your turn, grey = don't touch, green = done.
    - Best adjust the secondary after “Measure again”.

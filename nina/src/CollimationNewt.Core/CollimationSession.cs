@@ -115,9 +115,13 @@ public sealed class CollimationSession {
         Reset();
     }
 
-    /// <summary>Forget all frames and the shake-protection history, e.g. after the user turned a screw.
+    /// <summary>Forget all frames and the shake-protection history, the learnt drift too (a new run).
     /// The shadow calibration stays: it describes the model error, which does not change with the screws.</summary>
     public void Reset() { ClearWindow(); Stability.Reset(); }
+
+    /// <summary>The user turned a screw: new measurement window, the shake protection forgets the field but keeps the
+    /// learnt drift as its start value (<see cref="StabilityMonitor.Restart"/>).</summary>
+    public void Restart() { ClearWindow(); Stability.Restart(); }
 
     /// <summary>Forget the frames only (new measurement window, e.g. phase 1 restarted).</summary>
     public void ClearWindow() => _frames.Clear();
@@ -135,7 +139,9 @@ public sealed class CollimationSession {
     /// <see cref="ReadSide"/> only the starting assumption for the side</param>
     /// <param name="calibrationSide">Focus side (+1 / -1) the shadow calibration is made for, i.e. the side that will
     /// be kept for one-side measurements (automatic workflow: its home side). Null: the side of this frame.</param>
-    public SessionResult AddFrame(float[] data, int width, int height, double focusMM, double exposureS, int? calibrationSide = null) {
+    /// <param name="timeS">start of the exposure (s, any steady clock), for the shake protection's drift limit; null: the
+    /// frames are taken as <see cref="StabilityOptions.FrameSeconds"/> apart</param>
+    public SessionResult AddFrame(float[] data, int width, int height, double focusMM, double exposureS, int? calibrationSide = null, double? timeS = null) {
         bool nearFocus = Math.Abs(focusMM) < NearFocusMM;
         var an = DonutAnalyzer.AnalyseFrame(data, width, height, buffers: _buffers);
         // ---- which side of focus: the caller's view (fc), corrected from the frame itself with ReadSide ----
@@ -165,7 +171,7 @@ public sealed class CollimationSession {
         } else {
             // shake protection: drop frames while the telescope moves; restart when the field jumped. Keyed by the
             // caller's focus: it does not change when FocusSign flips.
-            var stab = Stability.Update(new StabilityFrame(fc, FieldShift.FramePoints(an), an.Stats.EdgeSmear, 206265 * PixMM / Scope.F));
+            var stab = Stability.Update(new StabilityFrame(fc, FieldShift.FramePoints(an), an.Stats.EdgeSmear, 206265 * PixMM / Scope.F) { Time = timeS ?? double.NaN });
             if (stab.Reset) ClearWindow();
             double f = fc * FocusSign;
             var samples = nearFocus || !stab.Accept ? new List<DonutSample>() : FieldFit.DonutSamples(an, _frameNo, f, PixMM);

@@ -47,6 +47,8 @@ Testanleitung für Beta-Tester (was prüfen, was zurückschicken): [TESTEN.md](T
 3. Schrauben nach Anzeige drehen. Die **Wackelsperre** passt auf:
    - Bilder, in denen das Teleskop wackelt (Sternfeld versetzt oder Ränder in einer gemeinsamen Richtung verschmiert), werden verworfen: „Teleskop wackelt – Bild verworfen (…)“, danach „warte auf Ruhe (n/2)“, dann „Teleskop ruhig“.
    - Steht das Sternfeld nach der Beruhigung mehr als 6″ woanders als vorher (eine Schraube wurde gedreht), beginnt das Messfenster automatisch neu: „Bewegung erkannt – Messung neu gestartet“. Du musst nichts bestätigen, einfach drehen und warten.
+   - Ein langsam wanderndes Feld (ungeführte Montierung, ungenaue Polausrichtung, periodischer Fehler eines Harmonic-Getriebes) verfolgt sie bis etwa 0,75″ pro Sekunde, bei 3,5 wie bei 8 s je Bild; nur plötzliche Sprünge gelten als Drehung. Einem schnellen periodischen Fehler (Periode unter etwa 4 min) folgt sie bei langem Bildtakt schlechter. Das Tempo der Drift darf sich dabei nur langsam ändern, wie bei einer Montierung.
+   - Grenze: Eine sehr langsam gedrehte Schraube (einige Grad über eine Minute) sieht wie Drift aus. Schrauben deshalb zügig drehen; nach sehr langsamem Drehen, vor allem am Hauptspiegel, **„Ich habe gedreht“** drücken. Der Knopf startet ein neues Messfenster; die gelernte Drift der Montierung bleibt und wird an den nächsten Bildern überprüft, so kostet eine driftende Montierung keine Bilder.
 4. Der **Mess-Assistent** sagt, ob weiter rein oder raus gefahren, länger oder kürzer belichtet oder (manuell) die Fokusseite gewechselt werden soll; „Übernehmen“ setzt den Vorschlag.
 
 **Das Panel** zeigt beim Justieren nur das Nötige:
@@ -70,7 +72,7 @@ Eigener kleiner Server auf Port **1890** (ohne Abhängigkeiten und URL-Reservier
 | GET | `/api/collimation/events?lang=de\|en` | Server-Sent Events, je Bild sowie bei Start/Stopp ein `result` (gleicher Inhalt wie `status`) |
 | GET | `/api/collimation/preview.png` | Vorschau mit Donut-Fits |
 | GET / POST | `/api/collimation/settings` | `defocusMM`, `exposureSeconds`, `workflow` (0 automatisch, 1 manuell; alter Name `focusPlan` wird weiter angenommen und gemeldet), `binning`, `manualDefocusMM`, `focalLengthOverride`, `fRatioOverride`, `pixelSizeOverride` (0 = N.I.N.A.), `correctorFactor` |
-| POST | `/api/collimation/start`, `stop`, `reset`, `flip` | Messung steuern; `reset` verwirft das Messfenster (sonst erkennt die Wackelsperre Drehungen selbst); `flip` nur im manuellen Ablauf wirksam |
+| POST | `/api/collimation/start`, `stop`, `reset`, `flip` | Messung steuern; `reset` = „Ich habe gedreht“: verwirft das Messfenster, behält die gelernte Drift (sonst erkennt die Wackelsperre Drehungen selbst); `flip` nur im manuellen Ablauf wirksam |
 | POST | `/api/collimation/remeasure` | „Neu vermessen“: Phase 1 des automatischen Ablaufs neu starten |
 | POST | `/api/collimation/tip/{index}` | Vorschlag des Assistenten übernehmen |
 
@@ -132,7 +134,7 @@ Geprüft werden (77 Tests):
 
 - das Optikmodell (C, H, T, Parallaxen- und Jacobi-Matrix identisch zu JS);
 - die Messpipeline für alle drei Messpläne gegen die JS-Ergebnisse (`measure()` aus `core/session.js`): gleiche Donut-Anzahl, C auf 0,01 mm, T auf 0,03 mrad, eC und eT auf 5 %, C innerhalb der Toleranz zur Wahrheit;
-- die Wackelsperre (ruhige Folge, verschmiertes Bild, Feldsprung mit Neustart, Feldversatz mit fehlenden/zusätzlichen Sternen, echte Bilder mit verschobenem Feld);
+- die Wackelsperre (ruhige Folge, verschmiertes Bild, Feldsprung mit Neustart, Feldversatz mit fehlenden/zusätzlichen Sternen, echte Bilder mit verschobenem Feld, Drift, langsam gedrehte Schraube, ruhiger periodischer Fehler, Bild mit zu wenigen Sternen);
 - die Schattenkalibrierung (synthetisch und mit beiden Fokusseiten der Testbilder, danach einseitig kalibriert innerhalb der Toleranz);
 - der Ablauf (Pendeln in Phase 1, adaptives Ende, Phase 2 mit Nachmessen, Neu vermessen, neuer Abstand);
 - der Assistent (stabile IDs, DE/EN mit Komma bzw. Punkt, `meas.singleCal`, Rundung wie JS `toFixed`);

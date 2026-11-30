@@ -5,8 +5,14 @@
 // must restart, because the older frames describe the old state.
 //
 // The monitor compares each frame with the previous frame taken at the same focuser position
-// (intra- and extrafocal donut centres differ by several arcsec, so sides are not compared;
-// a reference that is several frames old allows for tracking drift):
+// (intra- and extrafocal donut centres differ by several arcsec, so sides are not compared).
+// The field may wander slowly (unguided tracking, polar alignment error, periodic error of the
+// mount): its velocity (arcsec per second) is learnt from the recent frames (median), and every
+// comparison is made against where the field should be by now, not where it was. A turned screw is a
+// sudden jump (~10" per degree), a drifting mount a smooth motion (well below 1" per second). Once the
+// drift is established it may change only slowly: a mount accelerates slowly, a slowly turned screw does
+// not. The drift itself, its limits and the prediction are per second (the frame interval in N.I.N.A. is 3.5-8 s);
+// the seeing jitter and the field jump of a turned screw do not depend on it and stay per comparison or frame:
 //   moving   (field shifted by more than steadyArcsec, or rims smeared in a common direction)
 //                                                                         -> 'disturbed', dropped
 //   steady after a disturbance                                           -> 'settling', dropped
@@ -26,8 +32,25 @@ export const STABILITY_DEFAULTS = {
   smearPx: 0.3,       // smeared if this much above the steady baseline...
   smearFactor: 2,     // ...and more than this multiple of it
   settleFrames: 2,    // steady frames needed after a disturbance before frames count again
-  driftArcsec: 0.5,   // allowance per frame of age of the reference (unguided tracking drift)
-  minMatches: 5,      // stars needed to measure a field shift
+  // allowance per frame of age of the reference beyond one frame, for what the learnt velocity does not explain. It
+  // stays per frame: the velocity error comes from the seeing jitter of the samples, so the prediction error grows
+  // with the number of frames, not with the seconds (per second it would also raise the jump threshold at long frame
+  // intervals: at 8 s per frame a 0.75 deg turn went unnoticed in 4 of 5 synthetic runs)
+  driftArcsec: 0.5,
+  // largest field velocity taken as drift (arcsec per second; 3" per frame at 3.5 s): a faster motion is not a mount
+  maxDriftArcsecPerS: 3 / 3.5,
+  driftFrames: 5,     // recent frames whose shifts give the velocity (median: one jump or wobble does not count)
+  // largest change of the learnt drift once it is established, as an acceleration of the field (arcsec/s^2; the first
+  // driftFrames updates after reset() are free: a mount drifting from the start must be learnt at once). A mount
+  // accelerates the field slowly: periodic error +-20" over 288 s by up to 0.0095"/s^2, polar-alignment drift not at
+  // all. A screw turned slowly (a few degrees over 40-60 s) does ~10x faster (5 deg of the primary in 60 s: 0.09"/s^2);
+  // without the limit it is learnt as drift within three frames and no restart follows (0.3" per frame per frame at
+  // 3.5 s per frame)
+  maxDriftAccel: 0.3 / 3.5 ** 2,
+  // frame interval the per-comparison thresholds (steadyArcsec, jumpArcsec) were set for, and assumed when the frames
+  // carry no time (frame.time), s
+  frameSeconds: 3.5,
+  minMatches: 5,      // stars needed to measure a field shift; a frame with fewer is never used as a reference
   maxPoints: 25,      // brightest donuts used for matching
 };
 
@@ -67,6 +90,18 @@ export class StabilityMonitor {
     this.reset();
   }
 
+  /** The user turned a screw ("I turned a screw"): as after a detected jump, every reference shows the field before,
+   *  so the references and the smear baseline go. The mount's drift goes on: the learnt drift stays as the start value
+   *  of the prediction and is learnt anew from the next frames, without the acceleration limit (as after reset()), so a
+   *  slow turn that was taken for drift is forgotten after three frames. Synthetic test (experiments/turned_button.mjs,
+   *  docs/method.md): with a drifting mount nothing is dropped after the press (forgetting the drift: up to 38 % at 8 s
+   *  per frame). reset() forgets everything (a new measurement). */
+  restart() {
+    this.last.clear(); this.anchor.clear(); this.base.clear();
+    this.settled = this.o.settleFrames; this.disturbed = false; this.jump = false;
+    this.velSamples = []; this.velCount = 0;
+  }
+
   reset() {
     this.last = new Map();    // focus key -> {points, n} of the latest frame at that focus
     this.anchor = new Map();  // focus key -> {points, n} of the latest frame that was used
@@ -75,15 +110,63 @@ export class StabilityMonitor {
     this.settled = this.o.settleFrames;
     this.disturbed = false;
     this.jump = false;
+    this.velSamples = [];     // field velocity (arcsec/s) of recent unsmeared frames: shift / time since the reference
+    this.vel = [0, 0];        // field drift (arcsec/s): median of velSamples, rate-limited
+    this.velCount = 0;        // drift updates since reset() or restart()
+    this.velT = 0;            // time of the last drift update (s)
+    this.times = [];          // times of the recent frames (s): the frame interval
+    this.now = 0;             // time of the current frame (s)
   }
 
-  /** frame: {focus (mm), points (framePoints), smear (px, stats.edgeSmear), arcsecPerPx}
+  /** Frame interval (s): median of the recent intervals; frameSeconds while there are none. */
+  _frameInterval() {
+    const t = this.times, d = [];
+    for (let i = 1; i < t.length; i++) d.push(t[i] - t[i - 1]);
+    if (!d.length) return this.o.frameSeconds;
+    d.sort((p, q) => p - q);
+    return Math.max(1e-3, d[d.length >> 1]);
+  }
+
+  /** Drift = component-wise median of the recent velocity samples (at least 3; with fewer the drift stays: zero after
+   *  reset(), the learnt one after restart()), limited to maxDriftArcsecPerS: a mount drifts smoothly, while a turned
+   *  screw or a touch gives single outliers that the median ignores.
+   *  After the first driftFrames updates it may change by at most maxDriftAccel x (time since the last update). */
+  _updateVelocity(T) {
+    const s = this.velSamples, prev = this.vel;
+    if (s.length >= 3) {
+      const med = (a) => { const v = [...a].sort((p, q) => p - q); return v[v.length >> 1]; };
+      const v = [med(s.map((p) => p[0])), med(s.map((p) => p[1]))], L = Math.hypot(v[0], v[1]), max = this.o.maxDriftArcsecPerS;
+      this.vel = L > max ? [v[0] * max / L, v[1] * max / L] : v;
+    }
+    if (++this.velCount > this.o.driftFrames) {
+      const a = this.o.maxDriftAccel * Math.max(T, this.now - this.velT), d = [this.vel[0] - prev[0], this.vel[1] - prev[1]], L = Math.hypot(d[0], d[1]);
+      if (L > a) this.vel = [prev[0] + d[0] * a / L, prev[1] + d[1] * a / L];
+    }
+    this.velT = this.now;
+  }
+
+  /** frame: {focus (mm), points (framePoints), smear (px, stats.edgeSmear), arcsecPerPx, time (s, optional: start of
+   *  the exposure on any steady clock; without it the frames are taken as frameSeconds apart)}
    *  -> {state, settled, needed, shiftArcsec, reason, reset, accept} */
   update(frame) {
     const o = this.o, key = frame.focus.toFixed(2), asp = frame.arcsecPerPx, n = ++this.n;
+    const now = this.now = Number.isFinite(frame.time) ? frame.time : n * o.frameSeconds;
+    this.times.push(now);
+    if (this.times.length > 6) this.times.shift();
+    const T = this._frameInterval();
     const tolPx = Math.max(1.5, 1.2 * o.steadyArcsec / asp);
     const toArc = (s) => (s ? Math.hypot(s.dx, s.dy) * asp : null);
     const drift = (ref) => o.driftArcsec * Math.max(0, n - ref.n - 1);
+    // shift against the reference minus the drift expected since then (arcsec)
+    const residual = (s, ref) => Math.hypot(s.dx * asp - this.vel[0] * (now - ref.t), s.dy * asp - this.vel[1] * (now - ref.t));
+    // after restart() the prediction uses the drift learnt before the press until three new samples are in. It may be
+    // wrong (a slow turn taken for drift, or a periodic error that went on meanwhile), so a shift that fits no drift at
+    // all fits too; otherwise its samples would never be learnt and every frame dropped. After reset() the drift is
+    // zero until then: both are the same
+    const fit = (s, ref) => (this.velSamples.length < 3 ? Math.min(residual(s, ref), Math.hypot(s.dx * asp, s.dy * asp)) : residual(s, ref));
+    // while the drift is not established the residual is the raw shift: at longer frame intervals than frameSeconds a
+    // drift up to maxDriftArcsecPerS moves the field further per frame, so that much more may be learnt
+    const learning = (ref) => (this.velCount < o.driftFrames ? o.maxDriftArcsecPerS * Math.max(0, now - ref.t - (n - ref.n) * o.frameSeconds) : 0);
     const prevRef = this.last.get(key), prev = prevRef?.points;
     const sPrev = prev ? fieldShift(prev, frame.points, { tolPx: tolPx + drift(prevRef) / asp, minMatches: o.minMatches }) : null;
     const shiftArcsec = toArc(sPrev);
@@ -91,10 +174,20 @@ export class StabilityMonitor {
     const bl = this.base.get(key) ?? [];
     const base = bl.length ? [...bl].sort((a, b) => a - b)[bl.length >> 1] : 0.05;
     const smear = Number.isFinite(frame.smear) && frame.smear > base + o.smearPx && frame.smear > o.smearFactor * base;
+    // learn the drift from this frame's shift, then judge the frame against it. Not from smeared frames, and not from
+    // a jump (a turned screw): only shifts within the jump threshold of the current prediction can be drift
+    if (sPrev && !smear && fit(sPrev, prevRef) <= o.jumpArcsec + drift(prevRef) + learning(prevRef)) {
+      const age = Math.max(1e-3, now - prevRef.t);
+      this.velSamples.push([sPrev.dx * asp / age, sPrev.dy * asp / age]);
+      if (this.velSamples.length > o.driftFrames) this.velSamples.shift();
+      this._updateVelocity(T);
+    }
     // no consistent shift although both frames have stars: the field changed completely
     const lost = prev && !sPrev && prev.length >= o.minMatches && frame.points.length >= o.minMatches;
-    const moving = smear || lost || (shiftArcsec !== null && shiftArcsec > o.steadyArcsec + drift(prevRef));
-    this.last.set(key, { points: frame.points, n });
+    const moving = smear || lost || (sPrev !== null && fit(sPrev, prevRef) > o.steadyArcsec + drift(prevRef));
+    // a frame with too few stars (cloud) cannot be compared with: the older reference stays
+    const enoughStars = frame.points.length >= o.minMatches;
+    if (enoughStars) this.last.set(key, { points: frame.points, n, t: now });
     let state, accept = false, reset = false, reason = null;
     if (moving) {
       state = 'disturbed'; reason = smear ? 'smear' : 'shift';
@@ -105,23 +198,25 @@ export class StabilityMonitor {
       const anc = this.anchor.get(key);
       if (anc) {
         const sA = fieldShift(anc.points, frame.points, { tolPx: Math.max(tolPx, 3) + drift(anc) / asp, minMatches: o.minMatches });
-        if (!sA || toArc(sA) > o.jumpArcsec + drift(anc)) this.jump = true;
+        if (!sA || fit(sA, anc) > o.jumpArcsec + drift(anc)) this.jump = true;
       }
       if (this.settled >= o.settleFrames) {
         state = 'stable'; accept = true; reset = this.jump;
         this.disturbed = false; this.jump = false;
         if (reset) {
-          // every older reference shows the field before the mirror moved
-          this.anchor.clear(); this.base.clear(); this.last.clear(); this.last.set(key, { points: frame.points, n });
+          // every older reference shows the field before the mirror moved (the mount's drift goes on)
+          this.anchor.clear(); this.base.clear(); this.last.clear();
+          if (enoughStars) this.last.set(key, { points: frame.points, n, t: now });
         }
       } else state = 'settling';
     } else {
       state = 'stable'; accept = true;
     }
     if (accept) {
-      this.anchor.set(key, { points: frame.points, n });
+      if (enoughStars) this.anchor.set(key, { points: frame.points, n, t: now });
       if (Number.isFinite(frame.smear)) { const b = this.base.get(key) ?? []; b.push(frame.smear); if (b.length > 6) b.shift(); this.base.set(key, b); }
     }
-    return { state, settled: Math.min(this.settled, o.settleFrames), needed: o.settleFrames, shiftArcsec, reason, reset, accept };
+    return { state, settled: Math.min(this.settled, o.settleFrames), needed: o.settleFrames, shiftArcsec, reason, reset, accept,
+      driftArcsecPerFrame: Math.hypot(this.vel[0], this.vel[1]) * T };
   }
 }

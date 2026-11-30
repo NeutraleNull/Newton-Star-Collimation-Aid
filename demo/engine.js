@@ -195,7 +195,7 @@ export class SimEngine {
     const fr = r.render(this.stars, this.atm, { seed: 1000 + this.frameNo, expTime: this.exp, focusMode: Math.abs(focus) < 0.05, scintillation: false });
     const an = analyseFrame(fr);
     const m = this.session.addFrame(an, {
-      id: this.frameNo, focus, exp: this.exp, pixMM: r.scope.pixMM,
+      id: this.frameNo, focus, exp: this.exp, pixMM: r.scope.pixMM, time: this.atm.t,
       calSide: this.workflow.mode === 'auto' ? this.workflow.home : undefined,
     });
     const tol = this.tolerance();
