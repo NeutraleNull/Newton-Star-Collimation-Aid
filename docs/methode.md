@@ -99,13 +99,15 @@ Exakter Raytracer, 200/1000 mm, Fangspiegel 58 mm, Fokus 230 mm neben der Tubusa
 
 ### Zwei Phasen (`core/workflow.js`)
 1. **Vermessen:**
-   - Der Fokussierer pendelt zwischen +d und −d. Die Messung läuft, bis |eC| und |eT| unter einem Viertel der Toleranz liegen, mindestens 4 und höchstens 12 Bilder je Seite.
+   - Der Fokussierer pendelt zwischen +d und −d. Die Messung läuft, bis |eC| und |eT| unter einem Viertel der Toleranz liegen, mindestens 4 und höchstens 12 Bilder je Seite, aber nie mehr, als das Messfenster fasst (20 Bilder, also 10 je Seite).
+   - Sie endet immer: Nach 48 Bildern, verworfene und unbrauchbare eingeschlossen, geht es mit dem weiter, was gemessen ist. Gibt es bis dahin keine Messung von beiden Seiten, stoppt der Lauf, der Fokussierer fährt in den Fokus zurück, und das Plugin nennt den Grund (zu wenige auswertbare Donuts, oder das Sternfeld stand nicht ruhig).
    - Der Messfehler fällt mit 1/√(Messzeit). Bei schlechtem Seeing dauert Phase 1 also von selbst länger.
    - Langsame Störungen wie Tubusseeing oder ein warmer Spiegel mitteln sich so nicht heraus.
    - Nebenbei wird die Schattenreferenz kalibriert.
 2. **Justieren:**
    - Solange gedreht wird, bleibt der Fokussierer auf der Ausgangsseite. Das gibt schnelles Feedback für den Hauptspiegel mit kalibrierter Referenz.
    - Ist das Teleskop 3 Bilder lang ruhig, nimmt der Ablauf die andere Seite wieder dazu, und der Fangspiegel-Tilt wird wieder genau.
+   - Sind beide Seiten vollständig (je 10 Bilder), ruht der Fokussierer auf der Ausgangsseite. Die Bilder der anderen Seite bleiben so lange erhalten; alle 30 Bilder in Ruhe wird sie in einem Zug neu gemessen (zwei Fokussierer-Bewegungen je 40 Bilder; vorher wechselte der Fokussierer bei jedem Bild die Seite: 94 bis 100 Bewegungen in 100 Bildern, jetzt 7 bis 11. Simulation, 4 Läufe ohne Berührung: C weicht im Mittel um 0,10 bis 0,12 Toleranzen ab wie bisher (0,06 bis 0,17), T um 0,17 bis 0,52 (0,12 bis 0,49)). Eine sehr langsame Schraubendrehung sieht der Wackelschutz nicht: Ohne diese Erneuerung würde sie nur zur Hälfte angezeigt.
    - Anfassen schickt den Fokussierer sofort zurück.
    - „Neu vermessen“ startet Phase 1 erneut.
 
@@ -262,14 +264,14 @@ Je Lauf: Phase 1 bis zur Genauigkeitsgrenze, dann „Empfehlung drehen“ mit ±
 | | Modell exakt | Fangspiegel-Offset im Modell 1 mm falsch |
 |---|---|---|
 | Phase 1, Bilder bis zum Ende (Median) | 17 | 18 |
-| Phase 1: C / T | 0,017 mm / 0,20 mrad | 0,014 mm / 0,20 mrad |
-| eine Seite, 3 Bilder, **kalibriert**: C | 0,053 mm | **0,070 mm** |
-| eine Seite, 3 Bilder, nur Modellreferenz: C | 0,056 mm | **0,150 mm** |
-| eine Seite: T (angezeigter Fehler) | 0,58 (0,61) mrad | 0,55 (0,62) mrad |
-| nach dem Nachmessen der anderen Seite: C / T | 0,017 mm / 0,21 mrad | 0,023 mm / 0,22 mrad |
+| Phase 1: C / T | 0,018 mm / 0,21 mrad | 0,015 mm / 0,21 mrad |
+| eine Seite, 3 Bilder, **kalibriert**: C | 0,043 mm | **0,038 mm** |
+| eine Seite, 3 Bilder, nur Modellreferenz: C | 0,047 mm | **0,143 mm** |
+| eine Seite: T (angezeigter Fehler) | 0,57 (0,60) mrad | 0,52 (0,61) mrad |
+| nach dem Nachmessen der anderen Seite: C / T | 0,017 mm / 0,21 mrad | 0,024 mm / 0,23 mrad |
 | Drehung erkannt, Messung neu gestartet | 12 von 12 | 12 von 12 |
 
-- **Hauptspiegel live von einer Seite:** Mit Kalibrierung bleibt C auch bei falschem Modell bei rund einem Drittel der Toleranz. Ohne Kalibrierung sind es über 80 %.
+- **Hauptspiegel live von einer Seite:** Mit Kalibrierung bleibt C auch bei falschem Modell bei rund einem Viertel der Toleranz. Ohne Kalibrierung sind es fast 80 %.
 - **Fangspiegel:** Von einer Seite liegt T bei knapp der Toleranz. Die angezeigten Fehlerbalken sind jetzt ehrlich. Sobald die andere Seite wieder dabei ist, stimmt T wieder auf rund ein Drittel der Toleranz.
 - **Wackelschutz:** Pro Drehung fielen 3 Bilder weg (2 × „wackelt“, 1 × „warte auf Ruhe“), einmal nur 2.
 

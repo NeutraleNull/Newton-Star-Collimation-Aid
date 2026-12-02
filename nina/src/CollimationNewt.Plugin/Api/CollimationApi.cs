@@ -75,7 +75,7 @@ public sealed class CollimationApi : ICollimationApiHost {
 
     void ICollimationApiHost.Start() { _ = _vm.Start(interactive: false); }
     void ICollimationApiHost.Stop() => _vm.Stop();
-    public void Reset() => _vm.RequestReset();
+    public void Reset() => _vm.RequestTurned();
     public void Flip() => _vm.RequestFlip();
     public void Remeasure() => _vm.RequestRemeasure();
 

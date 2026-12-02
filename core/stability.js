@@ -102,17 +102,19 @@ export class StabilityMonitor {
     this.velSamples = []; this.velCount = 0;
   }
 
+  /** Forget the references at one focus position: they are old (the other side was not measured for a while), the
+   *  drift over that time is not known well enough to compare with them. The other positions keep watching. */
+  forget(focus) { const key = focus.toFixed(2); this.last.delete(key); this.anchor.delete(key); }
+
   reset() {
-    this.last = new Map();    // focus key -> {points, n} of the latest frame at that focus
-    this.anchor = new Map();  // focus key -> {points, n} of the latest frame that was used
-    this.n = 0;               // frame counter
+    this.last = new Map();    // focus key -> {points, n, t} of the latest frame at that focus
+    this.anchor = new Map();  // focus key -> {points, n, t} of the latest frame that was used
     this.base = new Map();    // focus key -> smear values of recent steady frames
-    this.settled = this.o.settleFrames;
-    this.disturbed = false;
-    this.jump = false;
-    this.velSamples = [];     // field velocity (arcsec/s) of recent unsmeared frames: shift / time since the reference
+    // settled (steady frames since a disturbance), disturbed, jump; velSamples: field velocity (arcsec/s) of recent
+    // unsmeared frames = shift / time since the reference; velCount: drift updates since reset() or restart()
+    this.restart();
+    this.n = 0;               // frame counter
     this.vel = [0, 0];        // field drift (arcsec/s): median of velSamples, rate-limited
-    this.velCount = 0;        // drift updates since reset() or restart()
     this.velT = 0;            // time of the last drift update (s)
     this.times = [];          // times of the recent frames (s): the frame interval
     this.now = 0;             // time of the current frame (s)

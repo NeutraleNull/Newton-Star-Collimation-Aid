@@ -46,7 +46,7 @@ public class CollimationVM : DockableVM {
     string _scopeKey;
     ScopeConfig _lastScope;
     BitmapSource _lastPreviewSource;
-    volatile bool _resetRequested, _flipRequested, _remeasureRequested, _distanceChanged;
+    volatile bool _turnedRequested, _flipRequested, _remeasureRequested, _distanceChanged;
     int _resetNoteFrames;
     Func<string, string> _statusFn = l => Strings.Get(l, "stReady");
 
@@ -65,7 +65,7 @@ public class CollimationVM : DockableVM {
         ImageGeometry = g;
         StartCommand = new AsyncRelayCommand(() => Start(), () => !IsRunning);
         StopCommand = new RelayCommand(Stop, () => IsRunning);
-        ResetCommand = new RelayCommand(RequestReset);
+        TurnedCommand = new RelayCommand(RequestTurned);
         FlipCommand = new RelayCommand(RequestFlip, () => !AutoActive);
         RemeasureCommand = new RelayCommand(RequestRemeasure);
         ApplyTipCommand = new RelayCommand<TipRow>(t => ApplyTip(t?.Tip));
@@ -116,6 +116,7 @@ public class CollimationVM : DockableVM {
             if (e.PropertyName is null or nameof(PluginSettings.Workflow)) {
                 RaisePropertyChanged(nameof(AutoSelected)); RaisePropertyChanged(nameof(ManualSelected));
                 (FlipCommand as RelayCommand)?.NotifyCanExecuteChanged();
+                _stopNote = null;
                 if (!IsRunning) { UpdateWorkflowTexts(); UpdateFlow(); }
             }
             // the corrector decides whether the side is read from the frames (and the "other side" button shows)
@@ -143,7 +144,7 @@ public class CollimationVM : DockableVM {
     public Strings Texts => S;
     public ICommand StartCommand { get; }
     public ICommand StopCommand { get; }
-    public ICommand ResetCommand { get; }
+    public ICommand TurnedCommand { get; }
     public ICommand FlipCommand { get; }
     public ICommand RemeasureCommand { get; }
     public ICommand ApplyTipCommand { get; }
@@ -201,7 +202,7 @@ public class CollimationVM : DockableVM {
             int nCur = cur > 0 ? a : b, nOther = cur > 0 ? b : a;
             bool manualMeasuring = !auto && !_reachedAdjust && Math.Min(a, b) < ManualFramesPerSide;
             if (!IsRunning) {
-                step = 1; kind = 0; hint = auto ? S["hintPrepAuto"] : S.F("hintPrepManual", dist);
+                step = 1; kind = 0; hint = _stopNote != null ? _stopNote(lang) : auto ? S["hintPrepAuto"] : S.F("hintPrepManual", dist);
             } else if (auto && _workflow?.Phase == WorkflowPhase.Measure) {
                 step = 2; kind = 1; hint = S["hintMeasureAuto"];
             } else if (!auto && _sideUnclear) {
@@ -316,7 +317,12 @@ public class CollimationVM : DockableVM {
         try { return _focuser.GetInfo()?.Connected == true; } catch (Exception) { return false; }
     }
 
-    public void RequestReset() { _resetRequested = true; SetStatus("stResetRequested"); }
+    /// <summary>"I turned a screw": nothing to restart while no measurement runs.</summary>
+    public void RequestTurned() {
+        if (!IsRunning) return;
+        _turnedRequested = true;
+        SetStatus("stResetRequested");
+    }
     public void RequestFlip() { _flipRequested = true; }
     public void RequestRemeasure() {
         _remeasureRequested = true;
@@ -342,6 +348,8 @@ public class CollimationVM : DockableVM {
     /// interface nobody may sit at the N.I.N.A. computer: the start is refused instead.</param>
     public async Task Start(bool interactive = true) {
         if (IsRunning) return;
+        _stopNote = null;
+        UpdateFlow();
         try {
             if (!await EnsureTracking(interactive)) return;
             await Run();
@@ -418,7 +426,7 @@ public class CollimationVM : DockableVM {
         // a manual run after Stop/Start fitted old frames of one side with new ones of the other. The shadow
         // calibration stays: it describes the model error, not the screws.
         _session?.Reset();
-        _remeasureRequested = false; _distanceChanged = false;
+        _turnedRequested = false; _remeasureRequested = false; _distanceChanged = false;
         RefreshWorkflowState();
         // the automatic plan moves the focuser away from best focus: put it back when the loop ends,
         // even if the plan was switched to manual meanwhile
@@ -490,7 +498,7 @@ public class CollimationVM : DockableVM {
                 }
                 CurrentFocusMM = focusMM;
                 // "I turned a screw": new window; the shake protection keeps the learnt drift as its start value
-                if (_resetRequested) { _resetRequested = false; _session?.Restart(); }
+                if (_turnedRequested) { _turnedRequested = false; _session?.Restart(); _workflow.Turned(); }
 
                 // ---- capture ----
                 short bin = CaptureBinning(cam);
@@ -525,7 +533,8 @@ public class CollimationVM : DockableVM {
                     // so the automatic workflow measures both sides again
                     if (rebuilt && _workflow.IsAuto) _workflow.Restart();
                 }
-                _session.Window = Settings.WindowFrames;
+                _session.Window = _workflow.Window = Settings.WindowFrames;
+                _session.KeepSides = _workflow.KeepSides;
                 _session.SeeingFwhmArcsec = Settings.SeeingArcsec;
                 _session.DesignSeeingArcsec = Settings.DesignSeeingArcsec;
                 _session.Lang = S.Lang;
@@ -561,28 +570,9 @@ public class CollimationVM : DockableVM {
                     else Notification.ShowInformation(S["nSidesSwappedManual"]);
                 }
                 _workflow.Update(res, session.AcceptedFrames(1), session.AcceptedFrames(-1), focusMM);
-                // learn the focuser step size from the measured donut size
-                if (hasFocuser && frameOutward != 0) {
-                    _stepCal.Observe(frameOutward, FocusStepCalibrator.DefocusFromRadius(res.Stats?.MedR ?? double.NaN, scope.F / scope.D, session.PixMM));
-                    // remember it for the next run (per profile), once measured frames back it up
-                    if (_stepCal.Confirmed && Math.Abs(_stepCal.StepUm - Settings.LearnedStepUm) > 0.02 * _stepCal.StepUm) {
-                        double learned = Math.Round(_stepCal.StepUm, 4);
-                        await Application.Current.Dispatcher.InvokeAsync(() => Settings.LearnedStepUm = learned);
-                    }
-                    if (_stepCal.Failed && !_probeFailNotified) { _probeFailNotified = true; Notification.ShowWarning(S["nProbeFailed"]); }
-                }
-                // automatic workflow: the plugin fixes the donut size itself (assistant's defocus advice, phase 1 only,
-                // at most twice per run so that it cannot oscillate)
-                if (auto && _stepCal.Calibrated && _workflow.Phase == WorkflowPhase.Measure && _autoDefocusChanges < 2) {
-                    var ft = res.TipsFor("en").FirstOrDefault(t => t.Id is "focus.tooSmall" or "focus.overlap" or "focus.tooLarge" && t.Action?.DefocusMM is double);
-                    if (ft?.Action?.DefocusMM is double dSuggest) {
-                        double d = Math.Round(Math.Abs(dSuggest), 1);
-                        if (d >= 0.5 && Math.Abs(d - Settings.DefocusMM) > 0.2 * Settings.DefocusMM) {
-                            _autoDefocusChanges++;
-                            await Application.Current.Dispatcher.InvokeAsync(() => Settings.DefocusMM = d);
-                        }
-                    }
-                }
+                if (_workflow.Forget is double oldSide) session.Stability.Forget(oldSide);
+                if (hasFocuser && frameOutward != 0) await LearnStepSize(frameOutward, res, scope, session.PixMM);
+                if (auto) await AdjustDefocus(res);
                 if (res.Stability?.Reset == true) _resetNoteFrames = 3; else if (_resetNoteFrames > 0) _resetNoteFrames--;
                 WorkflowState = _workflow.Status(res.Calibrated, res.CalErr);
                 BitmapSource preview = null;
@@ -597,6 +587,14 @@ public class CollimationVM : DockableVM {
                     _api.Publish();
                     _broadcast.Publish(res, WorkflowState, IsRunning, CurrentFocusMM);
                 });
+                if (_workflow.Failure is string why) {
+                    // phase 1 does not get anywhere: stop instead of moving the focuser on and on, and say why
+                    int frames = _workflow.Frames, dropped = _workflow.Dropped, donuts = _workflow.MedianDonuts;
+                    _stopNote = l => why == "shake" ? Strings.F(l, "failShake", frames, dropped) : Strings.F(l, "failDonuts", frames, donuts);
+                    Logger.Warning($"Newton-Kollimation: phase 1 stopped ({why}) after {frames} frames, {dropped} dropped, {donuts} donuts per frame (median)");
+                    Notification.ShowWarning(S["title"] + ": " + _stopNote(S.Lang));
+                    break;
+                }
             }
         } catch (OperationCanceledException) {
         } catch (Exception ex) {
@@ -611,14 +609,39 @@ public class CollimationVM : DockableVM {
             _session?.ReleaseBuffers();
             _frameBuf = null;
             IsRunning = false;
-            SetStatus("stStopped");
+            if (_stopNote != null) SetStatus(_stopNote); else SetStatus("stStopped");
             try { _status.StatusUpdate(new ApplicationStatus { Source = Title, Status = "" }); } catch (Exception ex) { Logger.Error(ex); }
             _api.Publish();
         }
     }
 
+    /// <summary>Learn the focuser step size from the measured donut size and remember it for the next run (per profile).</summary>
+    async Task LearnStepSize(int frameOutward, SessionResult res, ScopeConfig scope, double pixMM) {
+        _stepCal.Observe(frameOutward, FocusStepCalibrator.DefocusFromRadius(res.Stats?.MedR ?? double.NaN, scope.F / scope.D, pixMM));
+        // only once measured frames back it up
+        if (_stepCal.Confirmed && Math.Abs(_stepCal.StepUm - Settings.LearnedStepUm) > 0.02 * _stepCal.StepUm) {
+            double learned = Math.Round(_stepCal.StepUm, 4);
+            await Application.Current.Dispatcher.InvokeAsync(() => Settings.LearnedStepUm = learned);
+        }
+        if (_stepCal.Failed && !_probeFailNotified) { _probeFailNotified = true; Notification.ShowWarning(S["nProbeFailed"]); }
+    }
+
+    /// <summary>Automatic workflow: the plugin fixes the donut size itself (assistant's defocus advice, phase 1 only, at
+    /// most twice per run so that it cannot oscillate).</summary>
+    async Task AdjustDefocus(SessionResult res) {
+        if (!_stepCal.Calibrated || _workflow.Phase != WorkflowPhase.Measure || _autoDefocusChanges >= 2) return;
+        var tip = res.TipsFor("en").FirstOrDefault(t => t.Id is "focus.tooSmall" or "focus.overlap" or "focus.tooLarge" && t.Action?.DefocusMM is double);
+        if (tip?.Action?.DefocusMM is not double suggested) return;
+        double d = Math.Round(Math.Abs(suggested), 1);
+        if (d < 0.5 || Math.Abs(d - Settings.DefocusMM) <= 0.2 * Settings.DefocusMM) return;
+        _autoDefocusChanges++;
+        await Application.Current.Dispatcher.InvokeAsync(() => Settings.DefocusMM = d);
+    }
+
     float[] _frameBuf;
     int _frameErrors;
+    /// <summary>Why the plugin stopped the last run by itself (text per language); null: it did not.</summary>
+    Func<string, string> _stopNote;
     /// <summary>Steady clock for the frame times (the shake protection's drift limit needs the real frame interval).</summary>
     readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     const int MaxFrameErrors = 5;

@@ -165,13 +165,20 @@ public sealed class StabilityMonitor {
         _velSamples.Clear(); _velCount = 0;
     }
 
+    /// <summary>Forget the references at one focus position: they are old (the other side was not measured for a while),
+    /// the drift over that time is not known well enough to compare with them. The other positions keep watching.</summary>
+    public void Forget(double focus) {
+        string key = Key(focus);
+        _last.Remove(key); _anchor.Remove(key);
+    }
+
+    static string Key(double focus) => focus.ToString("F2", CultureInfo.InvariantCulture);
+
     public void Reset() {
-        _last.Clear(); _anchor.Clear(); _base.Clear();
+        Restart();
         _n = 0;
-        _settled = _o.SettleFrames;
-        _disturbed = false; _jump = false;
-        _velSamples.Clear(); _vel = Vec2.Zero;
-        _velCount = 0; _velT = 0; _now = 0; _times.Clear();
+        _vel = Vec2.Zero;
+        _velT = 0; _now = 0; _times.Clear();
     }
 
     /// <summary>Frame interval (s): median of the recent intervals; FrameSeconds while there are none.</summary>
@@ -204,7 +211,7 @@ public sealed class StabilityMonitor {
 
     public StabilityResult Update(StabilityFrame frame) {
         var o = _o;
-        string key = frame.Focus.ToString("F2", CultureInfo.InvariantCulture);
+        string key = Key(frame.Focus);
         double asp = frame.ArcsecPerPx;
         int n = ++_n;
         double now = _now = double.IsFinite(frame.Time) ? frame.Time : n * o.FrameSeconds;

@@ -126,6 +126,18 @@ public sealed class CollimationSession {
     /// <summary>Forget the frames only (new measurement window, e.g. phase 1 restarted).</summary>
     public void ClearWindow() => _frames.Clear();
 
+    /// <summary>Automatic workflow at rest on one side (<see cref="CollimationWorkflow.KeepSides"/>): a full window drops
+    /// frames of the side with more of them, so that the other side is not pushed out.</summary>
+    public bool KeepSides { get; set; }
+
+    /// <summary>Index of the frame that leaves the full window: the oldest one; with <see cref="KeepSides"/> the oldest
+    /// one of the side with more frames.</summary>
+    int Oldest() {
+        if (!KeepSides) return 0;
+        int a = _frames.Count(f => Math.Sign(f.Focus) == 1), b = _frames.Count(f => Math.Sign(f.Focus) == -1);
+        return a == b ? 0 : Math.Max(0, _frames.FindIndex(f => Math.Sign(f.Focus) == (a > b ? 1 : -1)));
+    }
+
     /// <summary>Hands the frame analysis' working memory back (about three frame-sized float arrays) when no frames are
     /// coming for a while, e.g. after a run stopped. The next frame allocates it again.</summary>
     public void ReleaseBuffers() => _buffers.Release();
@@ -185,7 +197,7 @@ public sealed class CollimationSession {
             res.Stability = stab;
         }
         _frameNo++;
-        while (_frames.Count > Window) _frames.RemoveAt(0);
+        while (_frames.Count > Window) _frames.RemoveAt(Oldest());
         res.WindowFrames = _frames.Count;
         Evaluate(res, calibrationSide);
         // the both-side fit shows that every frame carried the wrong side: turn the window round and fit again
@@ -284,7 +296,9 @@ public sealed class CollimationSession {
             est ??= CollimationSolver.Estimate(_j, meas, res.MeasMode == "both" && Mode == "full" ? "full" : "imaging");
             // both focus sides measured: calibrate the shadow reference for later one-side measurements
             // on the side that will be kept (automatic: the home side; manual: the current side)
-            if (res.MeasMode == "both") {
+            // not at rest: the sides are of different age then, and after an unnoticed slow turn the calibration would mix
+            // two states
+            if (res.MeasMode == "both" && !KeepSides) {
                 int side = calibrationSide is int cs && cs != 0 ? Math.Sign(cs) * FocusSign : res.Focus * FocusSign < 0 ? -1 : 1;
                 var one = _frames.Where(f => f.Samples.Count > 0 && Math.Sign(f.Focus) == side).SelectMany(f => f.Samples).ToList();
                 var fo = one.Count > 20 ? FieldFit.FitHoleFieldOneSide(one, Scope, _parallax) : null;

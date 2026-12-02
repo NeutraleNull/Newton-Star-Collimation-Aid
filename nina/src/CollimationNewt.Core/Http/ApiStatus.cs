@@ -53,7 +53,7 @@ public static class ApiStatus {
     public static object Workflow(WorkflowStatus w) => w == null ? null : new {
         mode = w.ModeName, phase = w.PhaseName,
         progress = w.Phase == WorkflowPhase.Measure && w.Done.HasValue ? new { done = w.Done.Value, total = w.Total ?? 0 } : null,
-        refining = w.Refining, calibrated = w.Calibrated, calErr = w.CalErr, distanceMM = w.Distance, home = w.Home,
+        refining = w.Refining, calibrated = w.Calibrated, calErr = w.CalErr, distanceMM = w.Distance, home = w.Home, failure = w.Failure,
     };
 
     public static object Tips(IEnumerable<AdvisorTip> tips, string lang, bool flipAllowed) =>

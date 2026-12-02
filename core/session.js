@@ -87,6 +87,7 @@ export class CollimationSession {
   constructor(sc, opts = {}) {
     this.o = { window: 20, estMode: 'imaging', ...opts };
     this.stability = new StabilityMonitor(opts.stability);
+    this.keepSides = false; // automatic workflow at rest on one side: see _oldest()
     this.setScope(sc);
   }
 
@@ -114,6 +115,14 @@ export class CollimationSession {
     this.stability.restart();
   }
 
+  /** Index of the frame that leaves the full window: the oldest one; with keepSides the oldest one of the side with
+   *  more frames, so that frames taken on one side only (the focuser at rest) do not push the other side out. */
+  _oldest() {
+    if (!this.keepSides) return 0;
+    const n = (s) => this.frames.filter((f) => Math.sign(f.focus) === s).length, a = n(1), b = n(-1);
+    return a === b ? 0 : Math.max(0, this.frames.findIndex((f) => Math.sign(f.focus) === (a > b ? 1 : -1)));
+  }
+
   /** Frames of the window on one focus side (sgn = +1 / -1) that carry samples. */
   count(sgn) { return this.frames.filter((f) => f.samples.length && Math.sign(f.focus) === sgn).length; }
 
@@ -134,15 +143,16 @@ export class CollimationSession {
     if (stab.reset) this.reset();
     const samples = nearFocus || !stab.accept ? [] : donutSamples(an, { id: info.id, focus: info.focus }, { pixMM: info.pixMM });
     if (stab.accept) this.frames.push({ id: info.id, focus: info.focus, samples, stats: { ...an.stats, focus: info.focus, exp: info.exp } });
-    while (this.frames.length > this.o.window) this.frames.shift();
+    while (this.frames.length > this.o.window) this.frames.splice(this._oldest(), 1);
     const res = measure(this.frames.flatMap((f) => f.samples), this.model, { estMode: this.o.estMode, calib: this.calib });
-    // both focus sides measured: calibrate the shadow reference for later one-side measurements
-    if (res?.measMode === 'both') {
+    // both focus sides measured: calibrate the shadow reference for later one-side measurements. Not at rest: the sides
+    // are of different age then, and after an unnoticed slow turn the calibration would mix two states
+    if (res?.measMode === 'both' && !this.keepSides) {
       const cal = calibrate(this.frames, res.meas, this.model, info.calSide ?? (Math.sign(info.focus) || 1));
       if (cal) this.calib = cal;
     }
     return {
-      accepted: stab.accept, stability: stab, nearFocus,
+      accepted: stab.accept, stability: stab, nearFocus, donuts: an.items.length,
       measMode: res?.measMode ?? null, meas: res?.meas ?? null, est: res?.est ?? null, advice: res?.advice ?? null,
       calibrated: !!this.calib, calErr: this.calib?.err ?? null,
     };

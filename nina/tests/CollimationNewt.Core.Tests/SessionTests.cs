@@ -105,6 +105,26 @@ public class SessionTests {
         Assert.Null(s.Calibration);
     }
 
+    /// <summary>Automatic workflow at rest on one side: with KeepSides the frames of the other side stay in the full window.</summary>
+    [SkippableTheory]
+    [InlineData(true, "both")]
+    [InlineData(false, "single")]
+    public void KeepSidesKeepsTheOtherSideInAFullWindow(bool keep, string mode) {
+        Skip.If(FixtureDir() == null, "fixtures missing: run node experiments/09_export_fixtures.mjs");
+        var (sc, root) = Load();
+        var both = Frames(root, "both");
+        var s = new CollimationSession(sc) { Window = both.Count, KeepSides = keep };
+        foreach (var f in both) s.AddFrame(f.Data, f.W, f.H, f.Focus, 2);
+        int other = s.AcceptedFrames(-1), home = s.AcceptedFrames(1);
+        Assert.True(other > 0 && home > 0);
+        SessionResult r = null;
+        var homeFrame = both.Last(f => f.Focus > 0);
+        for (int i = 0; i < 2 * both.Count; i++) r = s.AddFrame(homeFrame.Data, homeFrame.W, homeFrame.H, homeFrame.Focus, 2);
+        Assert.Equal(mode, r.MeasMode);
+        Assert.Equal(keep ? other : 0, s.AcceptedFrames(-1));
+        Assert.Equal(both.Count, r.WindowFrames);
+    }
+
     [SkippableFact]
     public void CalibrationForTheOtherSideIsNotUsed() {
         Skip.If(FixtureDir() == null, "fixtures missing: run node experiments/09_export_fixtures.mjs");

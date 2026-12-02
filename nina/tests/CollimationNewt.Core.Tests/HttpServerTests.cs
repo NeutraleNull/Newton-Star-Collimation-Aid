@@ -106,6 +106,9 @@ public sealed class HttpServerTests : IDisposable {
         Assert.True(wf.GetProperty("calibrated").GetBoolean());
         Assert.Equal(0.04, wf.GetProperty("calErr").GetDouble(), 9);
         Assert.False(wf.GetProperty("refining").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, wf.GetProperty("failure").ValueKind);
+        var failed = JsonSerializer.SerializeToElement(ApiStatus.Workflow(new WorkflowStatus(WorkflowMode.Auto, WorkflowPhase.Measure, 3, 8, false, false, null, 1.5, 1) { Failure = "donuts" }));
+        Assert.Equal("donuts", failed.GetProperty("failure").GetString());
         // no donuts: NaN statistics must not break the JSON
         Assert.Equal(JsonValueKind.Null, st.GetProperty("stats").GetProperty("edgeSmearPx").ValueKind);
     }

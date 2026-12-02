@@ -119,7 +119,7 @@
                     <Button Content="{Binding Texts[start]}" Command="{Binding StartCommand}" MinWidth="64" Height="28" Margin="0,0,4,4" />
                     <Button Content="{Binding Texts[stop]}" Command="{Binding StopCommand}" MinWidth="64" Height="28" Margin="0,0,4,4" />
                     <!-- N.I.N.A.'s button style ignores Padding: the text carries the margin -->
-                    <Button Command="{Binding ResetCommand}" Height="28" Margin="0,0,4,4" ToolTip="{Binding Texts[turnedTip]}">
+                    <Button Command="{Binding TurnedCommand}" Height="28" Margin="0,0,4,4" ToolTip="{Binding Texts[turnedTip]}">
                         <TextBlock Text="{Binding Texts[turned]}" Margin="8,0" />
                     </Button>
                     <Button Command="{Binding RemeasureCommand}" Height="28" Margin="0,0,4,4"

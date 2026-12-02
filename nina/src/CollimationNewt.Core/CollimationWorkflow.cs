@@ -2,11 +2,15 @@
 //
 //   Phase 1 "measure": the focuser alternates between +d and -d and integrates until C and T are known
 //     to Precision x their tolerance (seeing averages out with ~1/sqrt(time)), with at least MinPerSide
-//     and at most MaxPerSide usable frames per side.
+//     and at most MaxPerSide usable frames per side (no more than the window holds). After MaxFrames frames,
+//     usable or not, it ends in any case: with what was measured, or, without a measurement from both sides,
+//     as a failure (Failure: the caller stops the run and says why). The focuser never moves on and on.
 //   Phase 2 "adjust": the focuser stays on the side the user started on while the screws are being turned
 //     (fast feedback for the primary, nothing to wait for). Once the telescope has been calm for CalmFrames
 //     frames (the user is not touching it), the other side is taken in again ("refining"): from one side
-//     alone the field tilt (secondary) is biased. Any disturbance sends the focuser back to the home side.
+//     alone the field tilt (secondary) is biased. When both sides are complete the focuser rests at home
+//     (the session keeps the frames of the other side, CollimationSession.KeepSides); every HoldFrames frames
+//     the other side is measured anew in one go. Any disturbance sends the focuser back to the home side.
 //   Manual: the user moves the focuser; the workflow does nothing.
 // The workflow only decides; the caller moves the focuser and clears the session window on a (re)start.
 namespace CollimationNewt.Core;
@@ -18,12 +22,19 @@ public enum WorkflowPhase { None, Measure, Adjust }
 public sealed record WorkflowOptions {
     /// <summary>Usable frames per side before phase 1 may end.</summary>
     public int MinPerSide { get; init; } = 4;
-    /// <summary>... and after which it ends in any case (about 80 s at 2 s exposures).</summary>
+    /// <summary>... and after which it ends in any case (or when the window is full).</summary>
     public int MaxPerSide { get; init; } = 12;
+    /// <summary>Frames of phase 1 in all, dropped and unusable ones too: then it ends or has failed.</summary>
+    public int MaxFrames { get; init; } = 48;
     /// <summary>Phase 1 ends when |eC| and |eT| are below this fraction of the tolerance.</summary>
     public double Precision { get; init; } = 0.25;
     /// <summary>Calm frames in phase 2 before the other side is taken in again.</summary>
     public int CalmFrames { get; init; } = 3;
+    /// <summary>Frames at rest in phase 2 before the other side is measured anew (a very slow screw turn is invisible to
+    /// the shake protection: without this its frames would stay old for ever).</summary>
+    public int HoldFrames { get; init; } = 30;
+    /// <summary>Fewer donuts per frame (median): that is why phase 1 failed, whatever the shake protection said.</summary>
+    public int MinDonuts { get; init; } = 10;
 
     public static readonly WorkflowOptions Default = new();
 }
@@ -32,6 +43,8 @@ public sealed record WorkflowOptions {
 public sealed record WorkflowStatus(WorkflowMode Mode, WorkflowPhase Phase, int? Done, int? Total, bool Refining,
                                     bool Calibrated, double? CalErr, double Distance, int Home) {
     public string ModeName => Mode == WorkflowMode.Auto ? "auto" : "manual";
+    /// <summary>Phase 1 failed: "donuts" (too few usable ones) or "shake" (the field did not stand still); else null.</summary>
+    public string Failure { get; init; }
     /// <summary>"measure" | "adjust" | null (manual).</summary>
     public string PhaseName => Phase switch { WorkflowPhase.Measure => "measure", WorkflowPhase.Adjust => "adjust", _ => null };
 }
@@ -50,7 +63,23 @@ public sealed class CollimationWorkflow {
     public bool Refining { get; private set; }
     /// <summary>Phase-1 progress, null outside phase 1 (and before the first frame of phase 1).</summary>
     public (int Done, int Total)? Progress { get; private set; }
-    int _calm;
+    /// <summary>Phase 1 failed (<see cref="WorkflowStatus.Failure"/>): the caller stops the run.</summary>
+    public string Failure { get; private set; }
+    /// <summary>Phase 2, both sides complete: the focuser rests at home, the session keeps the other side's frames.</summary>
+    public bool KeepSides => IsAuto && Phase == WorkflowPhase.Adjust && _refined;
+    /// <summary>Set by <see cref="Update"/> when the other side is about to be measured anew after a rest: position whose
+    /// old references the shake protection should forget (<see cref="Stability.StabilityMonitor.Forget"/>); else null.</summary>
+    public double? Forget { get; private set; }
+    /// <summary>Frames the session's window holds.</summary>
+    public int Window { get; set; } = 20;
+    /// <summary>Phase 1: frames so far, frames dropped by the shake protection, median of the donuts per frame.</summary>
+    public int Frames { get; private set; }
+    public int Dropped { get; private set; }
+    public int MedianDonuts { get; private set; }
+    readonly List<int> _donuts = new();
+    // phase 2: calm frames, frames of this refinement, frames at rest, frames still to take on the other side
+    int _calm, _tries, _hold, _renewLeft;
+    bool _refined; // both sides complete, the focuser rests at home
     int _last; // side of the last frame (0 = none yet)
 
     public CollimationWorkflow(WorkflowMode mode = WorkflowMode.Auto, WorkflowOptions options = null) {
@@ -72,11 +101,15 @@ public sealed class CollimationWorkflow {
         Phase = IsAuto ? WorkflowPhase.Measure : WorkflowPhase.None;
         Distance = Math.Max(0.5, Math.Abs(double.IsFinite(focusNow) ? focusNow : 0));
         Home = focusNow < 0 ? -1 : 1; // phase 2 stays on the side the user started on
-        _calm = 0;
-        Refining = false;
+        Turned();
         Progress = null;
         _last = 0;
+        Frames = 0; Dropped = 0; MedianDonuts = 0; _donuts.Clear();
+        Failure = null; Forget = null;
     }
+
+    /// <summary>Usable frames per side after which a side is complete: the window holds no more.</summary>
+    int PerSide => Math.Max(1, Math.Min(_o.MaxPerSide, Window / 2));
 
     /// <summary>"Neu vermessen": phase 1 at the same distance, same home side.</summary>
     public void Restart() => Start(Home * Distance);
@@ -92,43 +125,84 @@ public sealed class CollimationWorkflow {
     /// <summary>Focuser position for the next frame (mm); <paramref name="focusNow"/> unchanged in manual mode.
     /// <paramref name="countPlus"/>/<paramref name="countMinus"/>: frames with donut samples per side in the window.</summary>
     public double NextFocus(int countPlus, int countMinus, double focusNow) {
-        if (!IsAuto) return focusNow;
+        if (!IsAuto || Failure != null) return focusNow;
         if (Phase == WorkflowPhase.Adjust && !Refining) return At(Home, Distance);
+        if (Phase == WorkflowPhase.Adjust && _renewLeft > 0) return At(-Home, Distance);
         // both sides: the one with fewer usable frames; on a tie the other side than last time
         int sgn = countPlus == countMinus ? -(_last != 0 ? _last : -Home) : countPlus < countMinus ? 1 : -1;
         return At(sgn, Distance);
     }
 
+    /// <summary>A screw was turned and the window cleared: phase 2 starts over on the home side (phase 1 just goes on).</summary>
+    public void Turned() {
+        _calm = 0;
+        Refining = _refined = false;
+        _tries = _hold = _renewLeft = 0;
+    }
+
     /// <summary>After each frame. <paramref name="r"/>: the session result of that frame; countPlus/Minus: window
     /// counts after it; focus: that frame's position.</summary>
     public void Update(SessionResult r, int countPlus, int countMinus, double focus) {
+        Forget = null;
         if (!IsAuto) return;
         _last = focus < 0 ? -1 : 1;
+        if (Phase == WorkflowPhase.Measure) UpdateMeasure(r, countPlus, countMinus);
+        else UpdateAdjust(r, Home > 0 ? countPlus : countMinus, Home > 0 ? countMinus : countPlus);
+    }
+
+    void UpdateMeasure(SessionResult r, int countPlus, int countMinus) {
         var o = _o;
-        if (Phase == WorkflowPhase.Measure) {
-            int n = countPlus + countMinus;
-            bool both = r.MeasMode == "both";
-            // errors as in the JS meas object (floors 0.01 mm / 2e-5 rad)
-            double eC = r.EC != null ? Hyp(Math.Max(r.EC[0], 0.01), Math.Max(r.EC[1], 0.01)) : double.PositiveInfinity;
-            double eT = r.ET != null ? Hyp(r.ET[0], r.ET[1]) : double.PositiveInfinity;
-            // frames still needed: errors fall with 1/sqrt(n)
-            double f = both ? Math.Max(1, Math.Max(Sq(eC / (o.Precision * r.TolC)), Sq(eT / (o.Precision * r.TolT)))) : double.PositiveInfinity;
-            double need = n * f; // NaN for n = 0 (JS shows NaN there; here the minimum)
-            int total = (int)Math.Min(2 * o.MaxPerSide, Math.Max(2 * o.MinPerSide, double.IsNaN(need) ? 0 : Math.Ceiling(need)));
-            Progress = (Math.Min(n, total), total);
-            bool enough = Math.Min(countPlus, countMinus) >= o.MinPerSide && both;
-            if (enough && (f <= 1 || Math.Min(countPlus, countMinus) >= o.MaxPerSide)) { Phase = WorkflowPhase.Adjust; Progress = null; _calm = 0; }
-            return;
+        int full = PerSide, min = Math.Min(o.MinPerSide, full), n = countPlus + countMinus, smaller = Math.Min(countPlus, countMinus);
+        Frames++;
+        if (r.Stability is { Accept: false }) Dropped++;
+        _donuts.Add(r.Donuts.Count);
+        bool both = r.MeasMode == "both";
+        // errors as in the JS meas object (floors 0.01 mm / 2e-5 rad)
+        double eC = r.EC != null ? Hyp(Math.Max(r.EC[0], 0.01), Math.Max(r.EC[1], 0.01)) : double.PositiveInfinity;
+        double eT = r.ET != null ? Hyp(r.ET[0], r.ET[1]) : double.PositiveInfinity;
+        // frames still needed: errors fall with 1/sqrt(n)
+        double f = both ? Math.Max(1, Math.Max(Sq(eC / (o.Precision * r.TolC)), Sq(eT / (o.Precision * r.TolT)))) : double.PositiveInfinity;
+        double need = n * f; // NaN for n = 0 (JS shows NaN there; here the minimum)
+        int total = (int)Math.Min(2 * full, Math.Max(2 * min, double.IsNaN(need) ? 0 : Math.Ceiling(need)));
+        Progress = (Math.Min(n, total), total);
+        bool enough = smaller >= min && both, over = Frames >= o.MaxFrames;
+        if (enough && (f <= 1 || smaller >= full || over)) { Phase = WorkflowPhase.Adjust; Progress = null; _calm = 0; }
+        else if (over) {
+            // plenty of donuts, but many frames dropped (each gust also restarts the window): the field did not stand still
+            MedianDonuts = _donuts.OrderBy(v => v).ElementAt(_donuts.Count >> 1);
+            Failure = MedianDonuts >= o.MinDonuts && 4 * Dropped > Frames ? "shake" : "donuts";
         }
-        // phase 2: count calm frames; touching the telescope ends the excursions to the other side
-        if (r.Stability is { State: Stability.StabilityState.Stable, Reset: false }) _calm++;
-        else _calm = 0;
-        Refining = _calm >= o.CalmFrames;
+    }
+
+    /// <param name="home">usable frames on the home side</param>
+    /// <param name="other">... and on the other side</param>
+    void UpdateAdjust(SessionResult r, int home, int other) {
+        var o = _o;
+        int full = PerSide, min = Math.Min(o.MinPerSide, full);
+        // count calm frames; touching the telescope ends the rest and the excursions to the other side
+        if (r.Stability is not { State: Stability.StabilityState.Stable, Reset: false }) { Turned(); return; }
+        if (++_calm < o.CalmFrames) return;
+        if (!_refined) {
+            // take in the other side until both are complete (or it does not work: rest anyway)
+            Refining = Math.Min(home, other) < full && _tries++ < 2 * full;
+            if (!Refining) { _refined = true; _hold = 0; }
+        } else if (_renewLeft > 0) {
+            if (--_renewLeft == 0) {
+                Refining = false;
+                _hold = 0;
+                // a cloud during the renewal: its empty frames have pushed the good ones out
+                if (other < min) { _refined = false; _tries = 0; }
+            }
+        } else if (++_hold >= o.HoldFrames) {
+            _renewLeft = Math.Max(min, other);
+            Refining = true;
+            Forget = At(-Home, Distance); // last measured HoldFrames ago
+        }
     }
 
     static double Hyp(double a, double b) => Math.Sqrt(a * a + b * b);
     static double Sq(double v) => v * v;
 
     public WorkflowStatus Status(bool calibrated, double? calErr) =>
-        new(Mode, Phase, Progress?.Done, Progress?.Total, Refining, calibrated, calErr, Distance, Home);
+        new(Mode, Phase, Progress?.Done, Progress?.Total, Refining, calibrated, calErr, Distance, Home) { Failure = Failure };
 }

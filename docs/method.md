@@ -99,13 +99,15 @@ Exact ray tracer, 200/1000 mm, secondary 58 mm, focus 230 mm off the tube axis. 
 
 ### Two phases (`core/workflow.js`)
 1. **Measure:**
-   - The focuser alternates between +d and −d. The measurement runs until |eC| and |eT| are below a quarter of the tolerance, with at least 4 and at most 12 frames per side.
+   - The focuser alternates between +d and −d. The measurement runs until |eC| and |eT| are below a quarter of the tolerance, with at least 4 and at most 12 frames per side, but never more than the measurement window holds (20 frames, so 10 per side).
+   - It always ends: after 48 frames, dropped and unusable ones included, it goes on with what was measured. If there is no measurement from both sides by then, the run stops, the focuser returns to focus, and the plugin says why (too few usable donuts, or the star field did not stand still).
    - The measurement error falls as 1/√(measuring time). In poor seeing, phase 1 therefore takes longer by itself.
    - Slow disturbances such as tube currents or a warm mirror do not average out this way.
    - The shadow reference is calibrated along the way.
 2. **Adjust:**
    - While you turn, the focuser stays on the starting side. This gives fast feedback for the primary with a calibrated reference.
    - Once the telescope has been calm for 3 frames, the workflow takes in the other side again, and the secondary tilt becomes accurate again.
+   - When both sides are complete (10 frames each) the focuser rests on the starting side. The frames of the other side are kept meanwhile; every 30 frames at rest it is measured anew in one go (two focuser moves per 40 frames; before, the focuser changed sides on every frame: 94 to 100 moves in 100 frames, now 7 to 11. Simulation, 4 runs with nobody touching the telescope: C off by 0.10 to 0.12 tolerances on average as before (0.06 to 0.17), T by 0.17 to 0.52 (0.12 to 0.49)). A very slow screw turn is invisible to the shake protection: without the renewal its effect would only ever show by half.
    - Touching the telescope sends the focuser back immediately.
    - “Measure again” restarts phase 1.
 
@@ -262,14 +264,14 @@ Per run: phase 1 up to the accuracy limit, then “Turn as advised” with ±20 
 | | Model exact | Secondary offset in the model 1 mm off |
 |---|---|---|
 | Phase 1, frames until it ends (median) | 17 | 18 |
-| Phase 1: C / T | 0.017 mm / 0.20 mrad | 0.014 mm / 0.20 mrad |
-| one side, 3 frames, **calibrated**: C | 0.053 mm | **0.070 mm** |
-| one side, 3 frames, model reference only: C | 0.056 mm | **0.150 mm** |
-| one side: T (displayed error) | 0.58 (0.61) mrad | 0.55 (0.62) mrad |
-| after re-measuring the other side: C / T | 0.017 mm / 0.21 mrad | 0.023 mm / 0.22 mrad |
+| Phase 1: C / T | 0.018 mm / 0.21 mrad | 0.015 mm / 0.21 mrad |
+| one side, 3 frames, **calibrated**: C | 0.043 mm | **0.038 mm** |
+| one side, 3 frames, model reference only: C | 0.047 mm | **0.143 mm** |
+| one side: T (displayed error) | 0.57 (0.60) mrad | 0.52 (0.61) mrad |
+| after re-measuring the other side: C / T | 0.017 mm / 0.21 mrad | 0.024 mm / 0.23 mrad |
 | turn detected, measurement restarted | 12 of 12 | 12 of 12 |
 
-- **Primary live from one side:** With calibration, C stays at about a third of the tolerance even with a wrong model. Without calibration it is over 80 %.
+- **Primary live from one side:** With calibration, C stays at about a quarter of the tolerance even with a wrong model. Without calibration it is almost 80 %.
 - **Secondary:** From one side, T is just under the tolerance. The displayed error bars are now honest. As soon as the other side is included again, T is again accurate to about a third of the tolerance.
 - **Shake protection:** Each turn cost 3 frames (2 × “shaking”, 1 × “waiting to settle”), once only 2.
 
