@@ -71,6 +71,7 @@
     "disturbed": "Teleskop wackelt – Bild verworfen",
     "settling": "Teleskop wackelt – warte auf Ruhe ({n}/{m})",
     "shift": "Sternfeld um {a}″ versetzt",
+    "lost": "Sternfeld nicht wiedergefunden",
     "smear": "Sterne verschmiert",
     "reset": "Bewegung erkannt – Messung neu gestartet"
   },

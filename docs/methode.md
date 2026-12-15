@@ -287,6 +287,20 @@ Je Lauf: Phase 1 bis zur Genauigkeitsgrenze, dann „Empfehlung drehen“ mit ±
   | 6248×4176 | 711 | 1,4 s | 0,27 s |
 
   Feldfits, Wackelschutz und Assistent brauchen zusammen unter 1 ms.
+- **Farbkameras (seit v0.2.4):** N.I.N.A. gibt dem Plugin die Rohpixel und debayert nur das Bild, das es anzeigt. Im Rohbild einer Farbkamera unterscheiden sich benachbarte Pixel durch ihren Filter. Die Auswertung hält dieses Muster für Rauschen (kein Stern wird gefunden) oder für Sterne, und der Wackelschutz findet das Sternfeld von Bild zu Bild nicht wieder. Das Binning der Kamera kann das Muster erhalten: ZWO fasst Pixel gleicher Farbe zusammen, damit sich das gebinnte Bild noch debayern lässt, solange „Mono-Bin“ aus ist.
+  - Bei einer Farbkamera (Sensortyp nicht monochrom, oder Bilder, die N.I.N.A. als Bayer-Mosaik kennzeichnet) liest das Plugin deshalb mit 1×1 aus und mittelt selbst je 2×2 Pixel (bei den Einstellungen 3×3 und 4×4 je 4×4; `SoftwareBinning` im C#-Kern). Jeder gerade Block enthält Rot, Grün und Blau im Verhältnis 1 : 2 : 1, unabhängig von Anordnung (RGGB, GRBG, …) und Versatz. Ein Block mit einem übersteuerten Pixel bleibt übersteuert.
+  - Simuliert mit `experiments/colour_camera.mjs` (200/640 f/3,2, IMX571 RGGB, 1,2 mm Defokus, 2 s, je 12 Bilder, Teleskop in Ruhe; angenommener Anteil am Signal eines Monopixels hinter dem roten, grünen und blauen Filter: Stern 0,23/0,42/0,27, Himmel 0,27/0,42/0,23):
+
+    | Kamera und Binning | Donuts je Bild | Nicht verwendete Bilder (von 12) |
+    |---|---|---|
+    | Mono, 2×2 | 34–42 | 0 (2 Sternfelder) |
+    | Farbe, Kamera bint gleiche Farben (Mosaik bleibt) | 34–43 | 11 und 12 (2 Sternfelder) |
+    | Farbe, 1×1 und 2×2-Mittel (das Plugin) | 20–31 | 0, 1, 8, 2, 0, 0 (6 Sternfelder) |
+
+    Ein Farbbild enthält weniger messbare Donuts: Die Filter lassen etwa ein Drittel des Lichts durch, und das Auslesen mit 1×1 bringt in jedes gemittelte Pixel das Ausleserauschen von vier Pixeln, wie es auch das digitale Binning einer CMOS-Kamera tut (der Simulator rechnet die Zeilen mit Kamera-Binning mit einem Auslesen je 2×2-Block, was sie etwas begünstigt). Im Sternfeld mit 8 nicht verwendeten Bildern wurde das Feld in 4 Bildern nicht wiedergefunden. Mit demselben Licht und demselben 1×1-Auslesen, aber ohne Mosaik (`cell1sp`) ergibt dieses Feld ebenfalls 8 und das andere 2: Der Rest ist Signal-Rausch-Verhältnis, nicht das Farbmuster. Mit 4 s Belichtung wurden alle 12 Bilder verwendet; mit Farbkamera sind 3–4 s die sicherere Wahl.
+  - In C# an einem Testbild (`SoftwareBinningTests`): mit Mosaik 0 statt 46 Donuts, nach dem Mitteln 46.
+  - In N.I.N.A. 3.2 (dessen File Camera, simulierte RGGB-Bilder 3000×2000 mit 1×1, Einstellungen wie in der Tabelle): 56–75 Sterne und 14–20 Donuts je Bild, 17 von 21 Bildern im Messfenster, Defokus aus der Donutgröße +1,18 mm (wahr +1,20 mm). Die File Camera meldet auch bei Bayer-Bildern einen Monosensor; das Plugin stellt dann nach dem ersten Mosaikbild auf 1×1 um. N.I.N.A.s eigene Anzeige dieser Bilder braucht das Bayer-Muster im Profil (bei „Auto“ schlägt sie bei dieser Kamera fehl). Den Weg über den Sensortyp, den echte Farbkameras nehmen, decken die Unit-Tests und das Review ab, nicht dieser Lauf.
+  - Den Schritt gibt es nur im Plugin; die JS-Demo simuliert Monokameras.
 - **Eigene HTTP-Schnittstelle (Port 1890):** JSON, Server-Sent Events, Vorschaubild, Steuerbefehle. Touch 'N' Stars bindet Fremd-Plugins nur über Seiten im eigenen Repo an. Vorbild ist Perihelion mit eigenem Port.
 - **Advanced API (ninaAPI):**
   - Sie hat keine Erweiterungsschnittstelle: Ihr Webserver legt die Module beim Start fest, und Anbindungen anderer Plugins sind fest eingebaut.
@@ -324,6 +338,7 @@ Je Lauf: Phase 1 bis zur Genauigkeitsgrenze, dann „Empfehlung drehen“ mit ±
 | `experiments/turned_button.mjs` | was „Ich habe gedreht“ mit der gelernten Drift macht: vergessen, behalten oder behalten und neu lernen (synthetische Sternpositionen) |
 | `experiments/stability_stress.mjs` | Stresstest des Wackelschutzes mit gerenderten Bildern und groben Händen; mit `cs=1` laufen dieselben Pixel durch den C#-Kern (`experiments/stress_harness`) |
 | `experiments/focus_side.mjs` | Fokusseite aus dem Bild und Vorzeichenprüfung (Abschnitt 5) |
+| `experiments/colour_camera.mjs` | Farbkamera (RGGB) gegen Mono, mit und ohne 2×2-Mittel (Abschnitt 8) |
 | `experiments/09_export_fixtures.mjs` | Testbilder und Referenzergebnisse für die C#-Tests |
 
 Die Skripte schreiben nach `results/` (nicht versioniert).

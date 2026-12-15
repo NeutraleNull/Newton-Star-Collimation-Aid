@@ -93,7 +93,9 @@ export class Renderer {
    *  opts.convolve = false splats the rays directly (bilinear + a 3x3 [1 2 1] blur) instead of the
    *  FFT convolution: fine when the blur kernel is about a pixel (phase screens, small pixels).
    *  opts.scintillation = false skips the brightness fluctuations (they average to ~2 % in a 2 s
-   *  exposure, but cost a third of the ray time). opts.fastNoise: table noise instead of Poisson. */
+   *  exposure, but cost a third of the ray time). opts.fastNoise: table noise instead of Poisson.
+   *  opts.cfa = {star: [r, g, b], sky: [r, g, b]}: colour sensor with an RGGB filter mosaic, signal per colour relative
+   *  to a mono sensor (not with fastNoise). */
   renderWindow(stars, atm, win, opts = {}) {
     return this._render(stars, atm, win, opts, false);
   }
@@ -197,6 +199,7 @@ export class Renderer {
     const cam = this.cam;
     const out = new Float32Array(IW * IH);
     if (o.fastNoise) {
+      if (o.cfa) throw new Error('render: cfa needs the Poisson noise path');
       // Gaussian noise read from a shared table at a random offset: for live frames, where
       // drawing a Poisson number per pixel would cost more than the optics
       const G = gaussTable(), off = Math.floor(rng.next() * G.length), rn2 = cam.readNoise * cam.readNoise;
@@ -211,7 +214,9 @@ export class Renderer {
       const gy = 1 + o.skyGradient * ((y + Y0) / H - 0.5);
       for (let x = 0; x < IW; x++) {
         const k = y * IW + x;
-        let e = img[k] + sky * gy;
+        // colour sensor: each pixel sees only its filter colour, before the photon noise (even rows R G, odd rows G B)
+        const ch = o.cfa ? ((y + Y0) & 1 ? ((x + X0) & 1 ? 2 : 1) : ((x + X0) & 1 ? 1 : 0)) : 0;
+        let e = o.cfa ? img[k] * o.cfa.star[ch] + sky * gy * o.cfa.sky[ch] : img[k] + sky * gy;
         if (o.noise) e = rng.poisson(e) + cam.readNoise * rng.gauss();
         e = Math.min(e, cam.fullWell);
         out[k] = Math.min(cam.adcMax, Math.max(0, Math.round(e / cam.gain + cam.offset)));

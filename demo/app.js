@@ -283,7 +283,7 @@ function stabInfo(r) {
   const s = r?.stability;
   if (!s) return null;
   if (s.state === 'disturbed') {
-    const detail = s.reason === 'shift' ? t('stShift', { a: num(s.shiftArcsec ?? 0, 1) }) : s.reason === 'smear' ? t('stSmear') : '';
+    const detail = s.reason === 'shift' ? (s.shiftArcsec == null ? t('stLost') : t('stShift', { a: num(s.shiftArcsec, 1) })) : s.reason === 'smear' ? t('stSmear') : '';
     return { cls: 'warn', icon: ICON.warn, text: t('stDisturbed'), detail };
   }
   if (s.state === 'settling') return { cls: 'info', icon: ICON.info, text: t('stSettling', { n: s.settled ?? 0, m: s.needed ?? 0 }), detail: '' };

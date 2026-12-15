@@ -51,9 +51,9 @@ Stürzt N.I.N.A. ab oder friert ein, ist das der wichtigste Fund überhaupt. Bit
 
 ## Was bitte zurückschicken
 - Welche Punkte aus Schritt 1 ok waren und welche nicht
-- **N.I.N.A.-Log** der Sitzung: `%LOCALAPPDATA%\NINA\Logs\` (die neueste Datei)
+- **N.I.N.A.-Log** der Sitzung: `%LOCALAPPDATA%\NINA\Logs\` (die neueste Datei); es enthält je Bild eine Zeile mit dem, was die Auswertung gefunden und der Wackelschutz entschieden hat
 - Screenshots vom Panel, bei Problemen gern auch von der Optionsseite
-- Teleskop (Öffnung, Brennweite, Korrektor), Kamera und Binning, Fokussierer
+- Teleskop (Öffnung, Brennweite, Korrektor), Kamera (mono oder Farbe) und Binning, Fokussierer
 - Optional für die Auswertung: ein paar intra- und extrafokale FITS-Bilder (je 2–4 s, ±1–2 mm)
 
 ## Bekannte Einschränkungen

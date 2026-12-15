@@ -308,7 +308,9 @@ const stabText = computed(() => {
   if (s.state === 'disturbed') {
     const detail =
       s.reason === 'shift'
-        ? t('plugins.newtonCollimation.stability.shift', { a: fmtNum(s.shiftArcsec ?? 0, 1) })
+        ? s.shiftArcsec == null
+          ? t('plugins.newtonCollimation.stability.lost')
+          : t('plugins.newtonCollimation.stability.shift', { a: fmtNum(s.shiftArcsec, 1) })
         : s.reason === 'smear'
           ? t('plugins.newtonCollimation.stability.smear')
           : '';

@@ -115,13 +115,15 @@ sealed class DonutScratch {
 }
 
 public static class DonutAnalyzer {
+    /// <summary>Raw level above which a star counts as saturated (default of <see cref="AnalyseFrame"/>).</summary>
+    public const double DefaultSatADU = 60000;
     /// <summary>Frames from this size on use the thread pool for the pixel passes and the donut fits (results are
     /// identical: every row / column block / donut is computed independently and written to its own slot).</summary>
     const long ParallelMinPixels = 1 << 19;
     /// <summary>Threads for one frame (1: everything on the calling thread). Default: all cores but one, at most 8
     /// (N.I.N.A. keeps running beside it; more threads gain little).</summary>
     public static int MaxThreads { get; set; } = Math.Clamp(Environment.ProcessorCount - 1, 1, 8);
-    static ParallelOptions Par => new() { MaxDegreeOfParallelism = Math.Max(1, MaxThreads) };
+    internal static ParallelOptions Par => new() { MaxDegreeOfParallelism = Math.Max(1, MaxThreads) };
 
     // ---- detection and selection ----
     /// <summary>A blob is a connected region brighter than this many noise σ (on the blurred copy).</summary>
@@ -471,7 +473,7 @@ public static class DonutAnalyzer {
     /// <summary>Full donut measurement of one frame (data in ADU). A blob counts as saturated when its raw peak
     /// exceeds <paramref name="satADU"/> (raw, not background-subtracted: a bright sky must not hide clipped stars).
     /// <paramref name="buffers"/>: reused working memory (see <see cref="FrameBuffers"/>); null allocates per frame.</summary>
-    public static FrameAnalysis AnalyseFrame(float[] data, int W, int H, double satADU = 60000, double maxClip = 0.6, FrameBuffers buffers = null) {
+    public static FrameAnalysis AnalyseFrame(float[] data, int W, int H, double satADU = DefaultSatADU, double maxClip = 0.6, FrameBuffers buffers = null) {
         if (data == null || W <= 0 || H <= 0 || data.Length < (long)W * H) return new FrameAnalysis { W = W, H = H, Sigma = double.NaN };
         var (img, sigma) = SubtractBackground(data, W, H, 64, buffers);
         var blobs = Detect(img, W, H, sigma, DetectSigma, DetectBlur, MinBlobArea, 4, 1_000_000, data, buffers);

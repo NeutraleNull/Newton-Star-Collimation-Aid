@@ -71,6 +71,7 @@
     "disturbed": "Telescope shaking – frame discarded",
     "settling": "Telescope shaking – waiting to settle ({n}/{m})",
     "shift": "star field shifted by {a}″",
+    "lost": "star field not found again",
     "smear": "stars smeared",
     "reset": "Movement detected – measurement restarted"
   },

@@ -287,6 +287,20 @@ Per run: phase 1 up to the accuracy limit, then “Turn as advised” with ±20 
   | 6248×4176 | 711 | 1.4 s | 0.27 s |
 
   Field fits, shake protection and assistant together take less than 1 ms.
+- **Colour cameras (since v0.2.4):** N.I.N.A. hands the plugin the raw pixels and debayers only the image it displays. In a raw colour frame neighbouring pixels differ by their filter. The analysis takes this pattern for noise (no star is found) or for stars, and the shake protection then misses the star field from frame to frame. The camera's binning can keep the pattern: ZWO combines pixels of the same colour so that the binned frame can still be debayered, unless “mono bin” is on.
+  - For a colour camera (sensor type not monochrome, or frames that N.I.N.A. marks as Bayer mosaic) the plugin therefore reads 1×1 and averages 2×2 pixels itself (4×4 for the settings 3×3 and 4×4; `SoftwareBinning` in the C# core). Every even block holds red, green and blue 1 : 2 : 1, whatever the layout (RGGB, GRBG, …) or offset. A block with a saturated pixel stays saturated.
+  - Simulated with `experiments/colour_camera.mjs` (200/640 f/3.2, IMX571 RGGB, 1.2 mm defocus, 2 s, 12 frames each, telescope at rest; assumed share of a mono pixel's signal behind the red, green and blue filters: star 0.23/0.42/0.27, sky 0.27/0.42/0.23):
+
+    | Camera and binning | Donuts per frame | Frames not used (of 12) |
+    |---|---|---|
+    | Mono, 2×2 | 34–42 | 0 (2 star fields) |
+    | Colour, camera bins same colours (mosaic kept) | 34–43 | 11 and 12 (2 star fields) |
+    | Colour, 1×1 and 2×2 mean (the plugin) | 20–31 | 0, 1, 8, 2, 0, 0 (6 star fields) |
+
+    A colour frame holds fewer measurable donuts: the filters pass about a third of the light, and the 1×1 read adds the read noise of four pixels to every averaged pixel, as the digital binning of a CMOS camera does (the simulator renders the camera-binning rows with one read per 2×2 block, which favours them slightly). In the star field with 8 frames not used, the field was not found again in 4 frames. With the same light and the same 1×1 read but without a mosaic (`cell1sp`), that field also gives 8, and the other one 2: the rest is signal-to-noise, not the colour pattern. At 4 s exposure all 12 frames were used; with a colour camera, 3–4 s is the safer choice.
+  - In C# on a test frame (`SoftwareBinningTests`): with the mosaic 0 instead of 46 donuts, after averaging 46.
+  - In N.I.N.A. 3.2 (its File Camera, simulated RGGB frames 3000×2000 at 1×1, settings as in the table): 56–75 stars and 14–20 donuts per frame, 17 of 21 frames in the measurement window, defocus from the donut size +1.18 mm (true +1.20 mm). The File Camera reports a mono sensor even for Bayer frames; the plugin then switches to 1×1 after the first mosaic frame. N.I.N.A.'s own display of these frames needs the Bayer pattern set in the profile (on “Auto” it fails for this camera). The path through the sensor type, which real colour cameras take, is covered by the unit tests and the review, not by this run.
+  - The step exists only in the plugin; the JS demo simulates mono cameras.
 - **Own HTTP interface (port 1890):** JSON, server-sent events, preview image, control commands. Touch 'N' Stars only integrates third-party plugins through pages in its own repo. The model for this is Perihelion with its own port.
 - **Advanced API (ninaAPI):**
   - It has no extension interface: its web server fixes its modules at startup, and integrations of other plugins are hard-coded.
@@ -324,6 +338,7 @@ Per run: phase 1 up to the accuracy limit, then “Turn as advised” with ±20 
 | `experiments/turned_button.mjs` | what “I turned a screw” does with the learnt drift: forget, keep, or keep and relearn (synthetic star positions) |
 | `experiments/stability_stress.mjs` | stress test of the shake protection with rendered frames and rough hands; with `cs=1` the same pixels also go through the C# core (`experiments/stress_harness`) |
 | `experiments/focus_side.mjs` | focus side from the image and sign check (section 5) |
+| `experiments/colour_camera.mjs` | colour camera (RGGB) against mono, with and without the 2×2 mean (section 8) |
 | `experiments/09_export_fixtures.mjs` | test images and reference results for the C# tests |
 
 The scripts write to `results/` (not under version control).

@@ -51,9 +51,9 @@ If N.I.N.A. crashes or freezes, that is the most important finding of all. Pleas
 
 ## What to send back
 - Which items from step 1 were ok and which were not
-- **N.I.N.A. log** of the session: `%LOCALAPPDATA%\NINA\Logs\` (the newest file)
+- **N.I.N.A. log** of the session: `%LOCALAPPDATA%\NINA\Logs\` (the newest file); it has one line per frame with what the analysis found and what the shake protection decided
 - Screenshots of the panel, for problems also of the options page
-- Telescope (aperture, focal length, corrector), camera and binning, focuser
+- Telescope (aperture, focal length, corrector), camera (mono or colour) and binning, focuser
 - Optional, for the analysis: a few intrafocal and extrafocal FITS images (2–4 s each, ±1–2 mm)
 
 ## Known limitations

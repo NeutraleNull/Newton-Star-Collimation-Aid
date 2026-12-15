@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using CollimationNewt.Core;
+using CollimationNewt.Core.Analysis;
 using CollimationNewt.Core.Optics;
 using CollimationNewt.Core.Stability;
 using CollimationNewt.Plugin.Api;
@@ -128,7 +129,7 @@ public class CollimationVM : DockableVM {
         Title = S["title"];
         UpdateFlow();
         RaisePropertyChanged(nameof(StatusText));
-        OpticsText = Optics != null ? S.F("optics", Optics.Describe(S.Lang), _captureBin) : S["opticsInit"];
+        OpticsText = Optics != null ? OpticsLine(Optics) : S["opticsInit"];
         if (LastResult != null && _lastScope != null) Show(LastResult, _lastPreviewSource, _lastScope);
         else UpdateWorkflowTexts();
     });
@@ -416,7 +417,7 @@ public class CollimationVM : DockableVM {
         _stepCal = new FocusStepCalibrator(probe, probe * 64, guessUm);
         // step size learned in an earlier run: go straight to ±defocus, the first frame confirms it
         if (Settings.LearnedStepUm > 0) _stepCal.Seed(Settings.LearnedStepUm);
-        _probeFailNotified = false; _autoDefocusChanges = 0; _binningClampNotified = false;
+        _probeFailNotified = false; _autoDefocusChanges = 0; _binningClampNotified = false; _mosaicSeen = false;
         bool auto = hasFocuser && Settings.Workflow == 0;
         // distance = the defocus setting; home side = extrafocal (the run starts in focus)
         _workflow = new CollimationWorkflow(auto ? WorkflowMode.Auto : WorkflowMode.Manual);
@@ -501,7 +502,10 @@ public class CollimationVM : DockableVM {
                 if (_turnedRequested) { _turnedRequested = false; _session?.Restart(); _workflow.Turned(); }
 
                 // ---- capture ----
-                short bin = CaptureBinning(cam);
+                // colour sensor: read 1x1 and average the colour blocks here, not in the camera (see SoftwareBinning)
+                bool colour = _mosaicSeen || cam.SensorType != NINA.Core.Enum.SensorType.Monochrome;
+                short bin = colour ? (short)1 : CaptureBinning(cam);
+                int block = colour ? SoftwareBinning.ColourBlock(Settings.Binning) : 1;
                 double expS = Settings.ExposureSeconds;
                 var seq = new CaptureSequence(expS, CaptureSequence.ImageTypes.SNAPSHOT, null, new BinningMode(bin, bin), 1);
                 var fNow = focusMM;
@@ -510,18 +514,32 @@ public class CollimationVM : DockableVM {
                 var exposure = await _imaging.CaptureImage(seq, ct, progress, "Kollimation");
                 var image = await exposure.ToImageData(progress, ct);
                 if (Settings.ShowFramesInNina) ShowInNina(image, ct);
-                int w = image.Properties.Width, h = image.Properties.Height;
+                if (image.Properties.IsBayered && !colour) {
+                    // a colour mosaic from a camera that reports a mono sensor (N.I.N.A.'s File Camera does):
+                    // read 1x1 from now on; a binned frame may hold a binned mosaic and is skipped
+                    _mosaicSeen = true;
+                    Logger.Info("Newton-Kollimation: the camera reports a mono sensor but delivers a colour mosaic; reading 1x1 from now on");
+                    if (bin > 1) continue;
+                    colour = true;
+                    block = SoftwareBinning.ColourBlock(Settings.Binning);
+                }
+                int rawW = image.Properties.Width, rawH = image.Properties.Height;
                 var raw = image.Data.FlatArray;
                 // off the UI thread; the buffer is reused: frames are processed strictly one after another
-                _frameBuf = await Task.Run(() => ToFloat(raw, _frameBuf), ct);
+                _frameBuf = await Task.Run(() => colour
+                    ? SoftwareBinning.BlockMean(raw, rawW, rawH, block, _frameBuf)
+                    : ToFloat(raw, _frameBuf), ct);
+                int w = rawW / block, h = rawH / block;
                 var data = _frameBuf;
+                _captureBin = bin * block;
+                _colourSensor = colour;
 
                 // ---- optical model for this camera / binning ----
                 var optics = Settings.ResolveOptics(cam.PixelSize);
-                var scope = Settings.ToScope(optics, bin, w, h);
+                var scope = Settings.ToScope(optics, _captureBin, w, h);
                 var key = ModelKey(scope);
                 Optics = optics;
-                OpticsText = S.F("optics", optics.Describe(S.Lang), bin);
+                OpticsText = OpticsLine(optics);
                 if (_session == null || key != _scopeKey) {
                     if (optics.UsesDefaults) Notification.ShowWarning(S["nDefaults"]);
                     SetStatus("stModel");
@@ -556,6 +574,7 @@ public class CollimationVM : DockableVM {
                     SetStatus("stFrameError");
                     continue;
                 }
+                LogFrame(res, focusMM);
                 if (res.SideChanged && !hasFocuser) {
                     // the user went through focus: this is the side from now on (what the "other side" button did)
                     focusMM = res.Focus;
@@ -669,8 +688,12 @@ public class CollimationVM : DockableVM {
     FocusStepCalibrator _stepCal = new(1, 64, DefaultStepUm);
     bool _probeFailNotified;
     bool _binningClampNotified;
-    /// <summary>Binning of the latest frame (for the optics line).</summary>
+    /// <summary>Binning the analysis works with for the latest frame: camera binning × software block (optical model, optics line, log).</summary>
     int _captureBin = 1;
+    /// <summary>The latest frame came from a colour sensor and was averaged in software.</summary>
+    bool _colourSensor;
+    /// <summary>This run got a colour mosaic although the camera reports a mono sensor.</summary>
+    bool _mosaicSeen;
 
     /// <summary>The binning from the options, or the largest square binning below it that the camera offers
     /// (a camera without a list of modes gets the setting as it is).</summary>
@@ -685,8 +708,24 @@ public class CollimationVM : DockableVM {
                 Notification.ShowWarning(S.F("nBinningClamped", want, use));
             }
         }
-        _captureBin = use;
         return (short)use;
+    }
+
+    /// <summary>The optics line: model values and the binning the analysis works with.</summary>
+    string OpticsLine(OpticsValues o) => S.F(_colourSensor ? "opticsColour" : "optics", o.Describe(S.Lang), _captureBin);
+
+    /// <summary>One log line per frame: what the analysis found and what the shake protection decided,
+    /// so that a user's N.I.N.A. log shows why frames were dropped.</summary>
+    void LogFrame(SessionResult r, double focusMM) {
+        var st = r.Stats;
+        var sb = r.Stability;
+        string why = sb?.Reason switch {
+            null => "",
+            "shift" => sb.ShiftArcsec is double d ? FormattableString.Invariant($" (shift {d:0.0}\")") : " (star field not found again)",
+            var reason => $" ({reason})",
+        };
+        Logger.Info(FormattableString.Invariant(
+            $"Newton-Kollimation: frame {r.FrameNo}, focus {focusMM:0.00} mm, binning {_captureBin}x{_captureBin}{(_colourSensor ? " (colour sensor, averaged from 1x1)" : "")}: stars {st?.Blobs}, donuts {st?.Used}, saturated {st?.Saturated}, R {st?.MedR:0.0} px, edge smear {st?.EdgeSmear:0.00} px; {sb?.State ?? "no shake check"}{why}, window {r.WindowFrames}"));
     }
     int _autoDefocusChanges;
 
@@ -740,7 +779,8 @@ public class CollimationVM : DockableVM {
         var c = S.Culture;
         StabilityVisible = true;
         if (s.State == StabilityState.Disturbed) {
-            var detail = s.Reason == "shift" ? S.F("stShift", (s.ShiftArcsec ?? 0).ToString("0.0", c)) : s.Reason == "smear" ? S["stSmear"] : "";
+            var detail = s.Reason == "shift" ? (s.ShiftArcsec is double d ? S.F("stShift", d.ToString("0.0", c)) : S["stLost"])
+                : s.Reason == "smear" ? S["stSmear"] : "";
             StabilityText = S["stDisturbed"] + (detail.Length > 0 ? $" ({detail})" : "");
             StabilityBrush = Brushes.Coral;
         } else if (s.State == StabilityState.Settling) {
